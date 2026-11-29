@@ -142,7 +142,7 @@ def _write_json_new(path: Path, obj) -> str:
     return content
 
 
-def _check_setup_environment() -> tuple[bool, bool, bool, bool]:
+def _check_setup_environment() -> tuple[bool, bool, bool, bool, bool]:
     python_ok = sys.version_info >= (3, 10)
     python_version = ".".join(str(part) for part in sys.version_info[:3])
     print(
@@ -193,7 +193,7 @@ def _check_setup_environment() -> tuple[bool, bool, bool, bool]:
         f"{'PASS' if sealrun_ok else 'FAIL'}: "
         f"SealRun installed and importable ({detail})"
     )
-    return python_ok, pip_available, installed, sealrun_ok
+    return python_ok, pip_available, installed, importable, sealrun_ok
 
 
 def _confirm_setup(prompt: str) -> bool:
@@ -307,7 +307,10 @@ def _setup_manual_signing(
 
 
 def _setup_verify(
-    signed_manifest_path: Path, root: Path, public_key_path: Path
+    signed_manifest_path: Path,
+    root: Path,
+    public_key_path: Path,
+    report: dict | None = None,
 ) -> dict | None:
     print("\nStage 6 — Mandatory manifest verification")
     try:
@@ -318,6 +321,11 @@ def _setup_verify(
             root, envelope, load_public_key(public_key_path)
         )
     except (OSError, VerificationError, ValueError) as exc:
+        if report is not None:
+            report["stage6"] = {
+                "status": "failed",
+                "detail": str(exc),
+            }
         print(
             f"ERROR: mandatory verification failed: {exc}",
             file=sys.stderr,
@@ -329,6 +337,11 @@ def _setup_verify(
         )
         return None
 
+    if report is not None:
+        report["stage6"] = {
+            "status": "verified",
+            "artifact_count": len(artifacts),
+        }
     print(f"VERIFIED: {len(artifacts)} artifact(s): " + ", ".join(artifacts))
     return envelope
 
@@ -373,7 +386,7 @@ def _assert_root_owned_journal_directory(path: Path, role: str) -> None:
         )
 
 
-def _setup_journal_path(child_uid: int) -> Path:
+def _setup_journal_path(child_uid: int, report: dict | None = None) -> Path:
     try:
         root_home = Path(pwd.getpwuid(0).pw_dir)
     except (KeyError, OSError) as exc:
@@ -400,7 +413,11 @@ def _setup_journal_path(child_uid: int) -> Path:
         _assert_root_owned_journal_directory(directory, "journal directory")
 
     journal = directory / "journal.jsonl"
+    if report is not None:
+        report["journal"]["path"] = journal
     if os.path.lexists(journal):
+        if report is not None:
+            report["journal"]["status"] = "already existed and was refused"
         raise VerificationError(
             f"v2 journal already exists at {journal}; refusing to reuse or "
             "overwrite existing state during the first launch"
@@ -416,22 +433,37 @@ def _setup_after_verification(
     public_key_path: Path,
     child_uid: int,
     child_gid: int,
+    report: dict | None = None,
 ) -> int:
     print("\nStage 7 — First verified v2 launch")
+    if report is not None:
+        report["stage7"] = {
+            "status": "not run",
+            "detail": "launch approval has not been given",
+        }
     print(
         f"The demo command will run as uid={child_uid}, gid={child_gid}; "
         "the launcher remains privileged and drops the child before exec."
     )
     if not _confirm_setup("Run the first verified launch now? [y/N]: "):
+        if report is not None:
+            report["stage7"] = {
+                "status": "not run",
+                "detail": "first launch was not approved",
+            }
         print("Setup stopped: the first launch was not approved.", file=sys.stderr)
         return 1
 
+    journal = None
+    launch_called = False
     try:
         payload = verified_manifest.get("payload")
         if not isinstance(payload, dict):
             raise VerificationError("verified manifest has no payload object")
         release_seq = validate_checkpoint_seq(payload.get("release_seq"))
-        journal = _setup_journal_path(child_uid)
+        journal = _setup_journal_path(child_uid, report=report)
+        if report is not None:
+            report["journal"]["path"] = journal
         public_key = load_public_key(public_key_path)
         demo_command = (
             "import os\n"
@@ -441,6 +473,7 @@ def _setup_after_verification(
             "        with os.fdopen(fd, 'rb') as artifact:\n"
             "            print(f'{name}: {artifact.read()!r}')\n"
         )
+        launch_called = True
         result = launch(
             root,
             verified_manifest,
@@ -453,17 +486,52 @@ def _setup_after_verification(
             journal=journal,
         )
     except (OSError, ValueError, VerificationError) as exc:
+        detail = str(exc)
+        if launch_called and journal is not None:
+            detail += (
+                f" (child uid={child_uid}, gid={child_gid}, journal={journal})"
+            )
+        if report is not None:
+            report["stage7"] = {
+                "status": "failed",
+                "detail": detail,
+            }
+            if journal is not None and report["journal"]["status"] != (
+                "already existed and was refused"
+            ):
+                report["journal"]["status"] = (
+                    "seed status unknown after launch failure"
+                    if launch_called
+                    else "not seeded; launch did not run"
+                )
         print(f"ERROR: Stage 7 first launch failed: {exc}", file=sys.stderr)
         print("Setup stopped; no continue-anyway path is available.", file=sys.stderr)
         return 1
 
     if result != 0:
+        if report is not None:
+            report["stage7"] = {
+                "status": "launched",
+                "uid": child_uid,
+                "gid": child_gid,
+                "journal": journal,
+                "detail": f"demo command exited with status {result}",
+            }
+            report["journal"]["status"] = "seeded checkpoint 0"
         print(
             f"ERROR: Stage 7 demo command exited with status {result}. "
             "Setup stopped.",
             file=sys.stderr,
         )
         return 1
+    if report is not None:
+        report["stage7"] = {
+            "status": "launched",
+            "uid": child_uid,
+            "gid": child_gid,
+            "journal": journal,
+        }
+        report["journal"]["status"] = "seeded checkpoint 0"
     print("Stage 7 complete: the verified artifacts were read through their descriptors.")
     return 0
 
@@ -673,16 +741,136 @@ def _create_demo_artifacts() -> tuple[Path, list[Path]] | None:
     return root, artifacts
 
 
-def _setup(
-    args, *, on_verified: Callable[[dict], int] | None = None
-) -> int:
+def _setup_self_check_report(report: dict) -> None:
+    outcome = report.get("outcome", {})
+    if outcome.get("status") == "complete":
+        print("\nSelf-check report: COMPLETE")
+    else:
+        stage = outcome.get("stage", "setup")
+        detail = outcome.get("detail", "setup stopped")
+        print(f"\nSelf-check report: STOPPED at {stage} — {detail}")
+
+    environment = report["environment"]
+    python_status = (
+        f"{environment['python_version']} "
+        f"({'PASS' if environment['python_ok'] else 'FAIL'})"
+        if environment["python_version"] is not None
+        else "NOT CHECKED"
+    )
+    pip_status = (
+        "PASS" if environment["pip_available"] else "FAIL"
+        if environment["pip_available"] is not None
+        else "NOT CHECKED"
+    )
+    importable = environment["sealrun_importable"]
+    import_status = (
+        "YES" if importable else "NO"
+        if importable is not None
+        else "NOT CHECKED"
+    )
+    print(
+        f"Environment: Python {python_status}; pip {pip_status}; "
+        f"SealRun importable {import_status}"
+    )
+
+    keys = report["keys"]
+    public_key = keys["public_key_hex"]
+    public_digest = keys["public_key_sha256"]
+    public_summary = (
+        f"public key {public_key}; SHA-256 {public_digest}"
+        if public_key is not None and public_digest is not None
+        else "public key and SHA-256 NOT CHECKED"
+    )
+    private_mode = (
+        f"{keys['private_mode']:04o}"
+        if keys["private_mode"] is not None
+        else "unavailable"
+    )
+    print(
+        f"Keys: {public_summary}; private key {keys['private_key_path']} "
+        f"(mode {private_mode}); {keys['status']}"
+    )
+
+    artifacts = report["artifacts"]
+    if artifacts["names"] is None:
+        artifact_summary = "NOT CHECKED"
+    else:
+        artifact_summary = (
+            f"{len(artifacts['names'])} from {artifacts['source']}: "
+            + ", ".join(artifacts["names"])
+        )
+    print(f"Artifacts: {artifact_summary}")
+
+    manifest = report["manifest"]
+    created = "created this run" if manifest["created"] else "not created this run"
+    print(
+        f"Manifest: release_id={manifest['release_id']}; "
+        f"release_seq={manifest['release_seq']}; path={manifest['path']} "
+        f"({created})"
+    )
+
+    signing = report["signing"]
+    print(
+        f"Signing: signed manifest path={signing['path']}; "
+        f"{signing['detail']}"
+    )
+
+    stage6 = report["stage6"]
+    if stage6["status"] == "verified":
+        print(
+            f"Stage 6: VERIFIED with {stage6['artifact_count']} artifact(s)"
+        )
+    elif stage6["status"] == "failed":
+        print(f"Stage 6: FAILED — {stage6['detail']}")
+    else:
+        print(f"Stage 6: NOT RUN — {stage6['detail']}")
+
+    stage7 = report["stage7"]
+    if stage7["status"] == "launched":
+        detail = (
+            f"; failure: {stage7['detail']}"
+            if stage7.get("detail")
+            else ""
+        )
+        print(
+            f"Stage 7: launched with child uid={stage7['uid']}, "
+            f"gid={stage7['gid']}; journal={stage7['journal']}{detail}"
+        )
+    else:
+        print(f"Stage 7: {stage7['status'].upper()} — {stage7['detail']}")
+
+    print("Anchoring: NOT PERFORMED — it is not built yet")
+    journal = report["journal"]
+    path = journal["path"] if journal["path"] is not None else "not created"
+    print(f"Journal: {path} — {journal['status']}")
+
+
+def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None) -> int:
+    def stop(stage: str, detail: str, code: int = 1) -> int:
+        report["stop"] = {"stage": stage, "detail": detail}
+        return code
+
+    report["current_stage"] = "Stage 7 preflight"
     try:
         child_uid, child_gid = _setup_caller_identity()
     except VerificationError as exc:
         print(f"Setup stopped: {exc}", file=sys.stderr)
-        return 1
+        return stop("Stage 7 preflight", str(exc))
 
-    python_ok, pip_available, installed, sealrun_ok = _check_setup_environment()
+    report["current_stage"] = "Stage 1 — environment"
+    (
+        python_ok,
+        pip_available,
+        installed,
+        importable,
+        sealrun_ok,
+    ) = _check_setup_environment()
+    report["environment"] = {
+        "python_version": ".".join(str(part) for part in sys.version_info[:3]),
+        "python_ok": python_ok,
+        "pip_available": pip_available,
+        "sealrun_importable": importable,
+    }
     if not installed:
         print(
             "Recommended install command (run from the repository root): "
@@ -693,13 +881,13 @@ def _setup(
             "Setup stopped: SealRun requires Python 3.10 or newer.",
             file=sys.stderr,
         )
-        return 1
+        return stop("Stage 1 — environment", "Python 3.10 or newer is required")
     if not pip_available:
         print(
             "Setup stopped: pip is unavailable for this Python interpreter.",
             file=sys.stderr,
         )
-        return 1
+        return stop("Stage 1 — environment", "pip is unavailable")
 
     if not sealrun_ok:
         if installed:
@@ -708,10 +896,13 @@ def _setup(
                 "Fix the installation before continuing.",
                 file=sys.stderr,
             )
-            return 1
+            return stop(
+                "Stage 1 — environment",
+                "SealRun is installed but could not be imported",
+            )
         if not _confirm_setup("Install SealRun now with pip? [y/N]: "):
             print("Setup stopped: SealRun installation was not approved.", file=sys.stderr)
-            return 1
+            return stop("Stage 1 — environment", "SealRun installation was not approved")
 
         print("Installing SealRun with the current Python interpreter...")
         try:
@@ -722,23 +913,42 @@ def _setup(
             )
         except OSError as exc:
             print(f"FAIL: SealRun installation ({exc})", file=sys.stderr)
-            return 1
+            return stop("Stage 1 — environment", f"SealRun installation failed: {exc}")
         if result.returncode != 0:
             print(
                 f"FAIL: SealRun installation (pip exited with status {result.returncode})",
                 file=sys.stderr,
             )
-            return 1
+            return stop(
+                "Stage 1 — environment",
+                f"pip exited with status {result.returncode}",
+            )
 
-        python_ok, pip_available, _, sealrun_ok = _check_setup_environment()
+        (
+            python_ok,
+            pip_available,
+            _,
+            importable,
+            sealrun_ok,
+        ) = _check_setup_environment()
+        report["environment"] = {
+            "python_version": ".".join(str(part) for part in sys.version_info[:3]),
+            "python_ok": python_ok,
+            "pip_available": pip_available,
+            "sealrun_importable": importable,
+        }
         if not python_ok or not pip_available or not sealrun_ok:
             print(
                 "Setup stopped: the required environment checks did not pass "
                 "after installation.",
                 file=sys.stderr,
             )
-            return 1
+            return stop(
+                "Stage 1 — environment",
+                "required environment checks did not pass after installation",
+            )
 
+    report["current_stage"] = "Stage 2 — keys"
     print()
     print(
         "WARNING: These are DEMONSTRATION keys. Production keys stay offline "
@@ -749,14 +959,22 @@ def _setup(
     ]
     force = False
     if existing_paths:
+        report["keys"]["status"] = "pre-existing"
+        try:
+            report["keys"]["private_mode"] = stat.S_IMODE(
+                args.private_key.stat().st_mode
+            )
+        except OSError:
+            pass
         print("Existing key file(s) found: " + ", ".join(str(path) for path in existing_paths))
         if not _confirm_setup("Overwrite existing key file(s) and generate a new demo keypair? [y/N]: "):
             print("Setup stopped: existing key files were not changed.", file=sys.stderr)
-            return 1
+            return stop("Stage 2 — keys", "existing key overwrite was declined")
         force = True
 
     try:
         generate_keypair(args.private_key, args.public_key, force=force)
+        report["keys"]["status"] = "newly generated"
         public_key = load_public_key(args.public_key)
         private_key = load_private_key(args.private_key)
         if private_key.pubkey_compressed() != public_key:
@@ -764,7 +982,14 @@ def _setup(
         private_mode = stat.S_IMODE(args.private_key.stat().st_mode)
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
+        return stop("Stage 2 — keys", str(exc))
+    report["keys"].update(
+        {
+            "private_mode": private_mode,
+            "public_key_hex": public_key.hex(),
+            "public_key_sha256": hashlib.sha256(public_key).hexdigest(),
+        }
+    )
 
     print(
         f"Demo keypair generated. Private key: {args.private_key} "
@@ -774,22 +999,29 @@ def _setup(
     print("Key info: secp256k1; compressed 33-byte public key; testnet WIF encoding.")
     print(f"Public key SHA-256: {hashlib.sha256(public_key).hexdigest()}")
 
+    report["current_stage"] = "Stage 3 — artifacts"
     artifact_source = _choose_artifact_source()
     if artifact_source is None:
         print("Setup stopped: no artifact source was selected.", file=sys.stderr)
-        return 1
+        return stop("Stage 3 — artifacts", "no artifact source was selected")
 
     demo_root = None
     if artifact_source == "1":
         artifacts = _collect_user_artifacts()
         if artifacts is None:
             print("Setup stopped: no valid artifacts were provided.", file=sys.stderr)
-            return 1
+            return stop("Stage 3 — artifacts", "no valid artifacts were provided")
+        artifact_source_name = "user-provided"
     else:
         demo_artifacts = _create_demo_artifacts()
         if demo_artifacts is None:
-            return 1
+            return stop("Stage 3 — artifacts", "demo artifacts could not be created")
         demo_root, artifacts = demo_artifacts
+        artifact_source_name = "wizard demo"
+    report["artifacts"] = {
+        "source": artifact_source_name,
+        "names": [artifact.name for artifact in artifacts],
+    }
 
     print("\nArtifacts to seal:")
     for artifact in artifacts:
@@ -805,32 +1037,36 @@ def _setup(
                     f"{demo_root}: {exc}",
                     file=sys.stderr,
                 )
-        return 1
+        return stop("Stage 3 — artifacts", "artifact list was not confirmed")
 
     print(f"Stage 3 complete: {len(artifacts)} artifact(s) confirmed.")
     if demo_root is not None:
         print(f"Demo artifacts remain in: {demo_root}")
 
+    report["current_stage"] = "Stage 4 — manifest"
     manifest_path = Path("state/manifest.json")
+    report["manifest"]["path"] = manifest_path
     if os.path.lexists(manifest_path):
         print(
             f"Setup stopped: manifest file already exists: {manifest_path}",
             file=sys.stderr,
         )
-        return 1
+        return stop("Stage 4 — manifest", f"manifest file already exists: {manifest_path}")
 
     try:
         release_id = input("Release ID [local-dev-release]: ").strip()
         release_id = release_id or "local-dev-release"
+        report["manifest"]["release_id"] = release_id
         release_seq_text = input("Release sequence (required integer): ").strip()
     except EOFError:
         print("Setup stopped: release details were not provided.", file=sys.stderr)
-        return 1
+        return stop("Stage 4 — manifest", "release details were not provided")
     try:
         release_seq = int(release_seq_text)
+        report["manifest"]["release_seq"] = release_seq
     except ValueError:
         print("ERROR: release sequence must be an integer.", file=sys.stderr)
-        return 1
+        return stop("Stage 4 — manifest", "release sequence must be an integer")
 
     try:
         root = Path(os.path.commonpath([os.fspath(path.parent) for path in artifacts]))
@@ -839,7 +1075,8 @@ def _setup(
         manifest_json = _write_json_new(manifest_path, manifest)
     except (OSError, ValueError) as exc:
         print(f"ERROR: manifest creation failed: {exc}", file=sys.stderr)
-        return 1
+        return stop("Stage 4 — manifest", f"manifest creation failed: {exc}")
+    report["manifest"]["created"] = True
 
     print(f"Unsigned manifest written: {manifest_path}")
     print(
@@ -850,30 +1087,153 @@ def _setup(
     print(manifest_json, end="")
     print("Stage 4 complete. The manifest is unsigned; signing was not run.")
     signed_manifest_path = Path("state/manifest.signed.json")
+    report["signing"]["path"] = signed_manifest_path
+    report["current_stage"] = "Stage 5 — manual signing"
     signing_result = _setup_manual_signing(
         manifest_path,
         signed_manifest_path,
         args.private_key,
     )
     if signing_result != 0:
-        return signing_result
+        report["signing"]["detail"] = (
+            "not produced/refreshed or not confirmed; the wizard did not sign"
+        )
+        return stop(
+            "Stage 5 — manual signing",
+            "manual signing was refused or failed",
+            signing_result,
+        )
+    report["signing"]["detail"] = (
+        "produced/refreshed and confirmed this run by the manual command; "
+        "the wizard did not sign"
+    )
 
+    report["current_stage"] = "Stage 6 — verification"
     verified_manifest = _setup_verify(
         signed_manifest_path,
         root,
         args.public_key,
+        report,
     )
     if verified_manifest is None:
-        return 1
+        return stop(
+            "Stage 6 — verification",
+            report["stage6"]["detail"],
+        )
     if on_verified is not None:
-        return on_verified(verified_manifest)
-    return _setup_after_verification(
+        report["stage7"] = {
+            "status": "not run",
+            "detail": "skipped by the on_verified test hook",
+        }
+        report["current_stage"] = "on_verified test hook"
+        result = on_verified(verified_manifest)
+        if result != 0:
+            return stop(
+                "on_verified test hook",
+                f"returned status {result}",
+                result,
+            )
+        return result
+    report["current_stage"] = "Stage 7 — launch"
+    result = _setup_after_verification(
         verified_manifest,
         root=root,
         public_key_path=args.public_key,
         child_uid=child_uid,
         child_gid=child_gid,
+        report=report,
     )
+    if result != 0:
+        return stop(
+            "Stage 7 — launch",
+            report["stage7"]["detail"],
+            result,
+        )
+    return result
+
+
+def _setup(
+    args, *, on_verified: Callable[[dict], int] | None = None
+) -> int:
+    report = {
+        "outcome": {},
+        "current_stage": "setup",
+        "stop": None,
+        "environment": {
+            "python_version": None,
+            "python_ok": None,
+            "pip_available": None,
+            "sealrun_importable": None,
+        },
+        "keys": {
+            "private_key_path": args.private_key,
+            "private_mode": None,
+            "public_key_hex": None,
+            "public_key_sha256": None,
+            "status": "not generated",
+        },
+        "artifacts": {"source": None, "names": None},
+        "manifest": {
+            "release_id": "not set",
+            "release_seq": "not set",
+            "path": Path("state/manifest.json"),
+            "created": False,
+        },
+        "signing": {
+            "path": Path("state/manifest.signed.json"),
+            "detail": "not run; the wizard does not sign",
+        },
+        "stage6": {"status": "not run", "detail": "setup stopped before Stage 6"},
+        "stage7": {"status": "not run", "detail": "setup stopped before Stage 7"},
+        "journal": {"path": None, "status": "not created"},
+    }
+    try:
+        result = _setup_run(args, report, on_verified=on_verified)
+    except Exception as exc:
+        detail = str(exc) or type(exc).__name__
+        if (
+            report["current_stage"] == "Stage 6 — verification"
+            and report["stage6"]["status"] == "not run"
+        ):
+            report["stage6"] = {"status": "failed", "detail": detail}
+        elif (
+            report["current_stage"] == "Stage 7 — launch"
+            and report["stage7"]["status"] == "not run"
+        ):
+            report["stage7"] = {"status": "failed", "detail": detail}
+            if (
+                report["journal"]["path"] is not None
+                and report["journal"]["status"] != "already existed and was refused"
+            ):
+                report["journal"]["status"] = (
+                    "seed status not verified after an unexpected launch failure"
+                )
+        elif report["current_stage"] == "Stage 5 — manual signing":
+            report["signing"]["detail"] = (
+                f"failed ({detail}); the wizard did not sign"
+            )
+        report["outcome"] = {
+            "status": "stopped",
+            "stage": report["current_stage"],
+            "detail": detail,
+        }
+        raise
+    else:
+        if result == 0:
+            report["outcome"] = {"status": "complete"}
+        else:
+            stop = report["stop"] or {
+                "stage": report["current_stage"],
+                "detail": f"setup returned status {result}",
+            }
+            report["outcome"] = {
+                "status": "stopped",
+                "stage": stop["stage"],
+                "detail": stop["detail"],
+            }
+        return result
+    finally:
+        _setup_self_check_report(report)
 
 
 def main(argv=None):

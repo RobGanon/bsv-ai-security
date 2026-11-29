@@ -104,6 +104,13 @@ are text); it does not reopen artifact paths. A launch or demo command
 failure stops setup. Signing remains manual, and Stage 7 does not sign,
 anchor, or create a checkpoint cache.
 
+Every setup exit prints a self-check report, including stopped runs. It
+summarizes the checks and stages that actually ran, the key and artifact
+metadata, manifest/signing status, verification and launch results, and
+journal status. It never prints private key material and does not perform
+additional setup actions. Anchoring is always reported as not performed;
+anchoring is not built yet.
+
 ## The example setup
 
 A toy support agent in a folder called `my-ai/`:

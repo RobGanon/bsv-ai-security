@@ -27,7 +27,9 @@ _setup_journal_path_impl = cli._setup_journal_path
 def _stage7_test_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_setup_caller_identity", lambda: (1000, 1000))
     monkeypatch.setattr(
-        cli, "_setup_journal_path", lambda child_uid: tmp_path / "journal.jsonl"
+        cli,
+        "_setup_journal_path",
+        lambda child_uid, report=None: tmp_path / "journal.jsonl",
     )
     monkeypatch.setattr(cli, "launch", lambda *args, **kwargs: 0)
 
@@ -412,6 +414,188 @@ def _run_setup_with_responses(
     private_path = tmp_path / "private.wif"
     public_path = tmp_path / "public.pub"
     return cli.main(_setup_args(private_path, public_path)), private_path, public_path
+
+
+def test_setup_self_check_report_covers_completed_run_without_private_material(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    result, private_path, public_path = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "4"],
+    )
+
+    output = capsys.readouterr().out
+    public_key = load_public_key(public_path)
+    private_material = private_path.read_text(encoding="utf-8").strip()
+    assert result == 0
+    assert "Self-check report: COMPLETE" in output
+    assert "Environment: Python 3.11.0 (PASS); pip PASS; SealRun importable YES" in output
+    assert f"public key {public_key.hex()}" in output
+    assert f"SHA-256 {hashlib.sha256(public_key).hexdigest()}" in output
+    assert f"private key {private_path} (mode 0600); newly generated" in output
+    assert "Artifacts: 1 from user-provided: artifact.txt" in output
+    assert "release_id=demo-release; release_seq=4" in output
+    assert "created this run" in output
+    assert "produced/refreshed and confirmed this run by the manual command" in output
+    assert "the wizard did not sign" in output
+    assert "Stage 6: VERIFIED with 1 artifact(s)" in output
+    assert "Stage 7: launched with child uid=1000, gid=1000" in output
+    assert "Anchoring: NOT PERFORMED — it is not built yet" in output
+    assert "journal.jsonl — seeded checkpoint 0" in output
+    assert private_material not in output
+
+
+def test_setup_self_check_reports_declined_key_overwrite(tmp_path, monkeypatch, capsys):
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    private_path.write_text("private-key-bytes", encoding="utf-8")
+    private_path.chmod(0o644)
+    public_path.write_text("public-key-bytes", encoding="utf-8")
+
+    result, _, _ = _run_setup_with_responses(
+        tmp_path, monkeypatch, ["no"]
+    )
+
+    output = capsys.readouterr().out
+    assert result == 1
+    assert "Self-check report: STOPPED at Stage 2 — keys — existing key overwrite was declined" in output
+    assert f"private key {private_path} (mode 0644); pre-existing" in output
+    assert "Stage 6: NOT RUN" in output
+    assert "Stage 7: NOT RUN" in output
+    assert "Anchoring: NOT PERFORMED" in output
+    assert "COMPLETE" not in output
+
+
+def test_setup_self_check_reports_stage6_failure_without_claiming_later_stages(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    def fail_verification(*args, **kwargs):
+        raise cli.VerificationError("synthetic Stage 6 failure")
+
+    monkeypatch.setattr(cli, "verify_manifest", fail_verification)
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+
+    output = capsys.readouterr().out
+    assert result == 1
+    assert (
+        "Self-check report: STOPPED at Stage 6 — verification — "
+        "synthetic Stage 6 failure"
+    ) in output
+    assert "Stage 6: FAILED — synthetic Stage 6 failure" in output
+    assert "Stage 7: NOT RUN — setup stopped before Stage 7" in output
+    assert "Stage 7: launched" not in output
+    assert "Anchoring: NOT PERFORMED" in output
+
+
+def test_setup_report_printer_does_not_claim_unrecorded_success(capsys):
+    report = {
+        "outcome": {"status": "stopped", "stage": "Stage 6", "detail": "failed"},
+        "environment": {
+            "python_version": "3.9.0",
+            "python_ok": False,
+            "pip_available": False,
+            "sealrun_importable": False,
+        },
+        "keys": {
+            "public_key_hex": None,
+            "public_key_sha256": None,
+            "private_key_path": Path("private.wif"),
+            "private_mode": None,
+            "status": "pre-existing",
+        },
+        "artifacts": {"names": None, "source": None},
+        "manifest": {
+            "release_id": "not set",
+            "release_seq": "not set",
+            "path": Path("state/manifest.json"),
+            "created": False,
+        },
+        "signing": {
+            "path": Path("state/manifest.signed.json"),
+            "detail": "not confirmed",
+        },
+        "stage6": {"status": "failed", "detail": "verification failed"},
+        "stage7": {"status": "not run", "detail": "verification failed"},
+        "journal": {"path": None, "status": "not created"},
+    }
+
+    cli._setup_self_check_report(report)
+
+    output = capsys.readouterr().out
+    assert "Python 3.9.0 (FAIL)" in output
+    assert "pip FAIL" in output
+    assert "SealRun importable NO" in output
+    assert "NOT RUN" in output
+    assert "FAILED — verification failed" in output
+    assert "VERIFIED" not in output
+    assert "launched with" not in output
+    assert "path=state/manifest.json (created this run)" not in output
+    assert "produced/refreshed" not in output
+
+
+def test_setup_on_verified_hook_prints_report_and_skips_stage7(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    _set_responses(
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1", "yes"],
+    )
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    verified = []
+
+    result = cli._setup(
+        SimpleNamespace(private_key=private_path, public_key=public_path),
+        on_verified=lambda manifest: verified.append(manifest) or 0,
+    )
+
+    output = capsys.readouterr().out
+    assert result == 0
+    assert len(verified) == 1
+    assert (
+        "Self-check report: completed through Stage 6; Stage 7 was skipped by "
+        "the on_verified test hook"
+    ) in output
+    assert "Self-check report: COMPLETE" not in output
+    assert "Stage 6: VERIFIED with 1 artifact(s)" in output
+    assert "Stage 7: NOT RUN — skipped by the on_verified test hook" in output
+    assert "Stage 7: launched" not in output
+
+
+def test_setup_keyboard_interrupt_reports_active_stage_and_reraises(
+    tmp_path, monkeypatch, capsys
+):
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+
+    def interrupt_environment_check():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_check_setup_environment", interrupt_environment_check)
+
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(_setup_args(tmp_path / "private.wif", tmp_path / "public.pub"))
+
+    output = capsys.readouterr().out
+    assert (
+        "Self-check report: STOPPED at Stage 1 — environment — interrupted"
+        in output
+    )
+    assert "STOPPED at setup — setup stopped" not in output
 
 
 def _assert_stage6_stops(result, output):

@@ -11,6 +11,7 @@ import subprocess
 import struct
 import sys
 import tempfile
+from collections.abc import Callable
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
@@ -301,6 +302,41 @@ def _setup_manual_signing(
     return 0
 
 
+def _setup_verify(
+    signed_manifest_path: Path, root: Path, public_key_path: Path
+) -> dict | None:
+    print("\nStage 6 — Mandatory manifest verification")
+    try:
+        envelope = _read_json(signed_manifest_path)
+        if not isinstance(envelope, dict):
+            raise VerificationError("signed manifest must be a JSON object")
+        artifacts = verify_manifest(
+            root, envelope, load_public_key(public_key_path)
+        )
+    except (OSError, VerificationError, ValueError) as exc:
+        print(
+            f"ERROR: mandatory verification failed: {exc}",
+            file=sys.stderr,
+        )
+        print(
+            "Setup stopped. The signed manifest was not verified; "
+            "no launch or anchoring was run.",
+            file=sys.stderr,
+        )
+        return None
+
+    print(f"VERIFIED: {len(artifacts)} artifact(s): " + ", ".join(artifacts))
+    return envelope
+
+
+def _setup_after_verification(verified_manifest: dict) -> int:
+    print(
+        "Stage 6 complete: verified manifest handed off for "
+        "Stage 7 (first launch)."
+    )
+    return 0
+
+
 def _artifact_path_error(path: Path) -> str | None:
     try:
         info = path.lstat()
@@ -506,7 +542,9 @@ def _create_demo_artifacts() -> tuple[Path, list[Path]] | None:
     return root, artifacts
 
 
-def _setup(args) -> int:
+def _setup(
+    args, *, on_verified: Callable[[dict], int] | None = None
+) -> int:
     python_ok, pip_available, installed, sealrun_ok = _check_setup_environment()
     if not installed:
         print(
@@ -674,11 +712,26 @@ def _setup(args) -> int:
     print("Unsigned manifest contents (the exact payload Stage 5 will sign):")
     print(manifest_json, end="")
     print("Stage 4 complete. The manifest is unsigned; signing was not run.")
-    return _setup_manual_signing(
+    signed_manifest_path = Path("state/manifest.signed.json")
+    signing_result = _setup_manual_signing(
         manifest_path,
-        Path("state/manifest.signed.json"),
+        signed_manifest_path,
         args.private_key,
     )
+    if signing_result != 0:
+        return signing_result
+
+    verified_manifest = _setup_verify(
+        signed_manifest_path,
+        root,
+        args.public_key,
+    )
+    if verified_manifest is None:
+        return 1
+    continuation = (
+        _setup_after_verification if on_verified is None else on_verified
+    )
+    return continuation(verified_manifest)
 
 
 def main(argv=None):

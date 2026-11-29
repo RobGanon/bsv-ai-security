@@ -355,6 +355,24 @@ def _setup_caller_identity() -> tuple[int, int]:
     return uid, gid
 
 
+def _assert_root_owned_journal_directory(path: Path, role: str) -> None:
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise VerificationError(
+            f"cannot inspect isolated {role} {path}: {exc}"
+        ) from exc
+    if (
+        stat.S_ISLNK(info.st_mode)
+        or not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != 0
+        or stat.S_IMODE(info.st_mode) & 0o022
+    ):
+        raise VerificationError(
+            f"{role} {path} is not a root-owned, non-writable directory"
+        )
+
+
 def _setup_journal_path(child_uid: int) -> Path:
     try:
         root_home = Path(pwd.getpwuid(0).pw_dir)
@@ -366,22 +384,7 @@ def _setup_journal_path(child_uid: int) -> Path:
 
     ancestors = [root_home, *root_home.parents]
     for path in ancestors:
-        try:
-            info = path.lstat()
-        except OSError as exc:
-            raise VerificationError(
-                f"cannot inspect isolated journal ancestor {path}: {exc}"
-            ) from exc
-        if (
-            stat.S_ISLNK(info.st_mode)
-            or not stat.S_ISDIR(info.st_mode)
-            or info.st_uid != 0
-            or stat.S_IMODE(info.st_mode) & 0o022
-        ):
-            raise VerificationError(
-                f"journal ancestor {path} is not a root-owned, "
-                "non-writable directory"
-            )
+        _assert_root_owned_journal_directory(path, "journal ancestor")
 
     directory = root_home
     for name in (".local", "state", "sealrun"):
@@ -394,22 +397,7 @@ def _setup_journal_path(child_uid: int) -> Path:
             raise VerificationError(
                 f"cannot prepare isolated journal directory {directory}: {exc}"
             ) from exc
-        try:
-            info = directory.lstat()
-        except OSError as exc:
-            raise VerificationError(
-                f"cannot inspect isolated journal directory {directory}: {exc}"
-            ) from exc
-        if (
-            stat.S_ISLNK(info.st_mode)
-            or not stat.S_ISDIR(info.st_mode)
-            or info.st_uid != 0
-            or stat.S_IMODE(info.st_mode) & 0o022
-        ):
-            raise VerificationError(
-                f"journal directory {directory} is not root-owned and "
-                "non-writable by group or others"
-            )
+        _assert_root_owned_journal_directory(directory, "journal directory")
 
     journal = directory / "journal.jsonl"
     if os.path.lexists(journal):

@@ -745,6 +745,11 @@ def _setup_self_check_report(report: dict) -> None:
     outcome = report.get("outcome", {})
     if outcome.get("status") == "complete":
         print("\nSelf-check report: COMPLETE")
+    elif outcome.get("status") == "stage6_complete":
+        print(
+            "\nSelf-check report: completed through Stage 6; Stage 7 was "
+            "skipped by the on_verified test hook"
+        )
     else:
         stage = outcome.get("stage", "setup")
         detail = outcome.get("detail", "setup stopped")
@@ -1133,6 +1138,7 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
                 f"returned status {result}",
                 result,
             )
+        report["outcome"] = {"status": "stage6_complete"}
         return result
     report["current_stage"] = "Stage 7 — launch"
     result = _setup_after_verification(
@@ -1189,6 +1195,13 @@ def _setup(
     }
     try:
         result = _setup_run(args, report, on_verified=on_verified)
+    except KeyboardInterrupt:
+        report["outcome"] = {
+            "status": "stopped",
+            "stage": report["current_stage"],
+            "detail": "interrupted",
+        }
+        raise
     except Exception as exc:
         detail = str(exc) or type(exc).__name__
         if (
@@ -1219,9 +1232,9 @@ def _setup(
         }
         raise
     else:
-        if result == 0:
+        if result == 0 and report["outcome"].get("status") != "stage6_complete":
             report["outcome"] = {"status": "complete"}
-        else:
+        elif result != 0:
             stop = report["stop"] or {
                 "stage": report["current_stage"],
                 "detail": f"setup returned status {result}",

@@ -452,6 +452,7 @@ def test_setup_self_check_reports_declined_key_overwrite(tmp_path, monkeypatch, 
     private_path = tmp_path / "private.wif"
     public_path = tmp_path / "public.pub"
     private_path.write_text("private-key-bytes", encoding="utf-8")
+    private_path.chmod(0o644)
     public_path.write_text("public-key-bytes", encoding="utf-8")
 
     result, _, _ = _run_setup_with_responses(
@@ -565,10 +566,36 @@ def test_setup_on_verified_hook_prints_report_and_skips_stage7(
     output = capsys.readouterr().out
     assert result == 0
     assert len(verified) == 1
-    assert "Self-check report: COMPLETE" in output
+    assert (
+        "Self-check report: completed through Stage 6; Stage 7 was skipped by "
+        "the on_verified test hook"
+    ) in output
+    assert "Self-check report: COMPLETE" not in output
     assert "Stage 6: VERIFIED with 1 artifact(s)" in output
     assert "Stage 7: NOT RUN — skipped by the on_verified test hook" in output
     assert "Stage 7: launched" not in output
+
+
+def test_setup_keyboard_interrupt_reports_active_stage_and_reraises(
+    tmp_path, monkeypatch, capsys
+):
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+
+    def interrupt_environment_check():
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "_check_setup_environment", interrupt_environment_check)
+
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(_setup_args(tmp_path / "private.wif", tmp_path / "public.pub"))
+
+    output = capsys.readouterr().out
+    assert (
+        "Self-check report: STOPPED at Stage 1 — environment — interrupted"
+        in output
+    )
+    assert "STOPPED at setup — setup stopped" not in output
 
 
 def _assert_stage6_stops(result, output):

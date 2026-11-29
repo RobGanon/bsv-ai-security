@@ -391,8 +391,13 @@
         </div>
         <p class="install-note" style="padding-bottom:0">Or install the release candidate from PyPI:</p>
         <div class="install-row" style="padding-top:8px">
-          <code><span class="prompt">$</span> <span id="pipCmd">pip install sealrun==0.5.0rc1</span></code>
+          <code><span class="prompt">$</span> <span id="pipCmd">pip install sealrun==0.6.0rc1</span></code>
           <button class="copy-btn" id="copyPipBtn" type="button">Copy</button>
+        </div>
+        <p class="install-note" style="padding-bottom:0">Get step-by-step guidance from the environment check through keys, artifacts, your manifest, manual signing, verification, and first launch—with a self-check report at the end.</p>
+        <div class="install-row" style="padding-top:8px">
+          <code><span class="prompt">$</span> <span id="setupCmd">sealrun setup</span></code>
+          <button class="copy-btn" id="copySetupBtn" type="button">Copy</button>
         </div>
         <div class="flow-line" aria-label="Typical SealRun flow">
           manifest <span class="arr">→</span> sign <span class="arr">→</span> verify <span class="arr">→</span> launch <span class="arr">→</span> journal <span class="arr">→</span> verify journal <span class="arr">→</span> anchor <span style="color:#5f7268">(optional)</span>
@@ -505,6 +510,7 @@
   }
   wireCopy('copyBtn', 'installCmd');
   wireCopy('copyPipBtn', 'pipCmd');
+  wireCopy('copySetupBtn', 'setupCmd');
 
   /* ---------- Interactive sealed-journal demo ---------- */
   var body = document.getElementById('demoBody');

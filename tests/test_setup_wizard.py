@@ -295,6 +295,13 @@ def _run_setup_with_responses(
     return cli.main(_setup_args(private_path, public_path)), private_path, public_path
 
 
+def _assert_stage6_stops(result, output):
+    assert result == 1
+    assert "VERIFIED:" not in output.out
+    assert "sealrun launch" not in output.out
+    assert "sealrun anchor" not in output.out
+
+
 def test_setup_collects_recursive_directory_artifacts_and_confirms_list(
     tmp_path, monkeypatch, capsys
 ):
@@ -549,6 +556,16 @@ def test_setup_stage5_manual_signing_flows_into_stage6_verification(
         "sign_manifest",
         lambda *args, **kwargs: pytest.fail("Stage 5 must not sign the manifest"),
     )
+    received_manifests = []
+    after_verification = cli._setup_after_verification
+
+    def capture_verified_manifest(manifest):
+        received_manifests.append(manifest)
+        return after_verification(manifest)
+
+    monkeypatch.setattr(
+        cli, "_setup_after_verification", capture_verified_manifest
+    )
 
     result, private_path, _ = _run_setup_with_responses(
         tmp_path,
@@ -557,6 +574,10 @@ def test_setup_stage5_manual_signing_flows_into_stage6_verification(
     )
 
     assert result == 0
+    signed_manifest = json.loads(
+        (tmp_path / "state" / "manifest.signed.json").read_text(encoding="utf-8")
+    )
+    assert received_manifests == [signed_manifest]
     output = capsys.readouterr().out
     assert "Stage 5 — Manual manifest signing" in output
     assert "Review the unsigned manifest. This exact payload will be signed:" in output
@@ -628,16 +649,13 @@ def test_setup_stage6_stops_on_bad_signature(
     )
 
     output = capsys.readouterr()
-    assert result == 1
+    _assert_stage6_stops(result, output)
     assert (tmp_path / "state" / "manifest.signed.json").read_bytes() == (
         signed_manifest_bytes
     )
     assert "Signed manifest received:" in output.out
     assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output.out
-    assert "VERIFIED:" not in output.out
     assert "mandatory verification failed" in output.err
-    assert "sealrun launch" not in output.out
-    assert "sealrun anchor" not in output.out
 
 
 def test_setup_stage6_stops_on_tampered_signed_payload(
@@ -663,15 +681,12 @@ def test_setup_stage6_stops_on_tampered_signed_payload(
     signed = json.loads(
         (tmp_path / "state" / "manifest.signed.json").read_text(encoding="utf-8")
     )
-    assert result == 1
+    _assert_stage6_stops(result, output)
     assert signed["payload"]["release_id"] == "tampered-after-signing"
     assert "signature" in signed
     assert "Signed manifest received:" in output.out
     assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output.out
-    assert "VERIFIED:" not in output.out
     assert "mandatory verification failed" in output.err
-    assert "sealrun launch" not in output.out
-    assert "sealrun anchor" not in output.out
 
 
 def test_setup_stage6_stops_when_artifact_hash_does_not_match(
@@ -694,11 +709,8 @@ def test_setup_stage6_stops_when_artifact_hash_does_not_match(
     )
 
     output = capsys.readouterr()
-    assert result == 1
+    _assert_stage6_stops(result, output)
     assert "artifact integrity mismatch: artifact.txt" in output.err
-    assert "VERIFIED:" not in output.out
-    assert "sealrun launch" not in output.out
-    assert "sealrun anchor" not in output.out
 
 
 def test_setup_stage6_stops_when_signed_manifest_is_missing(
@@ -721,11 +733,8 @@ def test_setup_stage6_stops_when_signed_manifest_is_missing(
     )
 
     output = capsys.readouterr()
-    assert result == 1
+    _assert_stage6_stops(result, output)
     assert "mandatory verification failed" in output.err
-    assert "VERIFIED:" not in output.out
-    assert "sealrun launch" not in output.out
-    assert "sealrun anchor" not in output.out
 
 
 def test_setup_stage5_does_not_overwrite_existing_signed_manifest_without_approval(

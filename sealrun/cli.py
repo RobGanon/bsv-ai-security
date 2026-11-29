@@ -11,6 +11,7 @@ import subprocess
 import struct
 import sys
 import tempfile
+from collections.abc import Callable
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
@@ -328,6 +329,14 @@ def _setup_verify(
     return envelope
 
 
+def _setup_after_verification(verified_manifest: dict) -> int:
+    print(
+        "Stage 6 complete: verified manifest handed off for "
+        "Stage 7 (first launch)."
+    )
+    return 0
+
+
 def _artifact_path_error(path: Path) -> str | None:
     try:
         info = path.lstat()
@@ -533,7 +542,9 @@ def _create_demo_artifacts() -> tuple[Path, list[Path]] | None:
     return root, artifacts
 
 
-def _setup(args) -> int:
+def _setup(
+    args, *, on_verified: Callable[[dict], int] | None = None
+) -> int:
     python_ok, pip_available, installed, sealrun_ok = _check_setup_environment()
     if not installed:
         print(
@@ -717,11 +728,10 @@ def _setup(args) -> int:
     )
     if verified_manifest is None:
         return 1
-    print(
-        "Stage 6 complete: verified manifest handed off for "
-        "Stage 7 (first launch)."
+    continuation = (
+        _setup_after_verification if on_verified is None else on_verified
     )
-    return 0
+    return continuation(verified_manifest)
 
 
 def main(argv=None):

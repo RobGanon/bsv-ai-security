@@ -7,7 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 import sealrun.cli as cli
-from sealrun.core import load_private_key, load_public_key
+from sealrun.core import (
+    load_private_key,
+    load_public_key,
+    sign_manifest as core_sign_manifest,
+)
+
+
+_DEFAULT_SIGNED_MANIFEST = object()
 
 
 def _set_environment(
@@ -50,7 +57,8 @@ def _set_responses(
     monkeypatch,
     responses,
     *,
-    signed_manifest_bytes=b'{"payload": {}, "signature": "manual"}\n',
+    signed_manifest_bytes=_DEFAULT_SIGNED_MANIFEST,
+    private_key_path=Path("private.wif"),
 ):
     answers = iter(responses)
 
@@ -70,6 +78,12 @@ def _set_responses(
                 if callable(signed_manifest_bytes)
                 else signed_manifest_bytes
             )
+            if content is _DEFAULT_SIGNED_MANIFEST:
+                payload = cli._read_json(Path("state/manifest.json"))
+                signed = core_sign_manifest(
+                    payload, load_private_key(private_key_path)
+                )
+                content = json.dumps(signed).encode("utf-8")
             if content is not None:
                 signed_path.write_bytes(content)
         return response
@@ -82,12 +96,13 @@ def test_setup_checks_environment_and_generates_demo_keypair(tmp_path, monkeypat
     monkeypatch.chdir(tmp_path)
     artifact = tmp_path / "artifact.txt"
     artifact.write_text("demo", encoding="utf-8")
+    private_path = tmp_path / "keys" / "private.wif"
+    public_path = tmp_path / "keys" / "public.pub"
     _set_responses(
         monkeypatch,
         ["1", str(artifact), "yes", "demo-release", "1", "yes"],
+        private_key_path=Path("keys/private.wif"),
     )
-    private_path = tmp_path / "keys" / "private.wif"
-    public_path = tmp_path / "keys" / "public.pub"
 
     assert cli.main(_setup_args(private_path, public_path)) == 0
 
@@ -266,7 +281,7 @@ def _run_setup_with_responses(
     responses,
     *,
     manual_sign_response="yes",
-    signed_manifest_bytes=b'{"payload": {}, "signature": "manual"}\n',
+    signed_manifest_bytes=_DEFAULT_SIGNED_MANIFEST,
 ):
     _set_environment(monkeypatch)
     monkeypatch.chdir(tmp_path)
@@ -524,7 +539,7 @@ def test_setup_stage4_reports_manifest_creation_errors(tmp_path, monkeypatch, ca
     assert not (tmp_path / "state" / "manifest.json").exists()
 
 
-def test_setup_stage5_displays_manual_command_and_hands_off_unverified_manifest(
+def test_setup_stage5_manual_signing_flows_into_stage6_verification(
     tmp_path, monkeypatch, capsys
 ):
     artifact = tmp_path / "artifact.txt"
@@ -553,7 +568,9 @@ def test_setup_stage5_displays_manual_command_and_hands_off_unverified_manifest(
     assert "Stage 5 will not run the signing command or access the private key." in output
     assert f"Signed manifest received: {Path('state/manifest.signed.json')}" in output
     assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output
-    assert "VERIFIED:" not in output
+    assert "Stage 6 — Mandatory manifest verification" in output
+    assert "VERIFIED: 1 artifact(s): artifact.txt" in output
+    assert "Stage 6 complete: verified manifest handed off for Stage 7 (first launch)." in output
     assert "sealrun launch" not in output
     assert "sealrun anchor" not in output
 
@@ -594,7 +611,7 @@ def test_setup_stage5_stops_when_manual_signing_does_not_produce_a_file(
     assert "signed manifest was not produced" in capsys.readouterr().err
 
 
-def test_setup_stage5_hands_invalid_signature_to_mandatory_verify_gate(
+def test_setup_stage6_stops_on_bad_signature(
     tmp_path, monkeypatch, capsys
 ):
     artifact = tmp_path / "artifact.txt"
@@ -610,17 +627,20 @@ def test_setup_stage5_hands_invalid_signature_to_mandatory_verify_gate(
         signed_manifest_bytes=signed_manifest_bytes,
     )
 
-    output = capsys.readouterr().out
-    assert result == 0
+    output = capsys.readouterr()
+    assert result == 1
     assert (tmp_path / "state" / "manifest.signed.json").read_bytes() == (
         signed_manifest_bytes
     )
-    assert "Signed manifest received:" in output
-    assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output
-    assert "VERIFIED:" not in output
+    assert "Signed manifest received:" in output.out
+    assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output.out
+    assert "VERIFIED:" not in output.out
+    assert "mandatory verification failed" in output.err
+    assert "sealrun launch" not in output.out
+    assert "sealrun anchor" not in output.out
 
 
-def test_setup_stage5_hands_tampered_signed_manifest_to_mandatory_verify_gate(
+def test_setup_stage6_stops_on_tampered_signed_payload(
     tmp_path, monkeypatch, capsys
 ):
     artifact = tmp_path / "artifact.txt"
@@ -639,16 +659,73 @@ def test_setup_stage5_hands_tampered_signed_manifest_to_mandatory_verify_gate(
         signed_manifest_bytes=sign_then_tamper,
     )
 
-    output = capsys.readouterr().out
+    output = capsys.readouterr()
     signed = json.loads(
         (tmp_path / "state" / "manifest.signed.json").read_text(encoding="utf-8")
     )
-    assert result == 0
+    assert result == 1
     assert signed["payload"]["release_id"] == "tampered-after-signing"
     assert "signature" in signed
-    assert "Signed manifest received:" in output
-    assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output
-    assert "VERIFIED:" not in output
+    assert "Signed manifest received:" in output.out
+    assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output.out
+    assert "VERIFIED:" not in output.out
+    assert "mandatory verification failed" in output.err
+    assert "sealrun launch" not in output.out
+    assert "sealrun anchor" not in output.out
+
+
+def test_setup_stage6_stops_when_artifact_hash_does_not_match(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("original contents", encoding="utf-8")
+    manual_signing = cli._setup_manual_signing
+
+    def sign_then_tamper(*args, **kwargs):
+        result = manual_signing(*args, **kwargs)
+        artifact.write_text("tampered contents", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(cli, "_setup_manual_signing", sign_then_tamper)
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert "artifact integrity mismatch: artifact.txt" in output.err
+    assert "VERIFIED:" not in output.out
+    assert "sealrun launch" not in output.out
+    assert "sealrun anchor" not in output.out
+
+
+def test_setup_stage6_stops_when_signed_manifest_is_missing(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    manual_signing = cli._setup_manual_signing
+
+    def sign_then_remove(*args, **kwargs):
+        result = manual_signing(*args, **kwargs)
+        Path("state/manifest.signed.json").unlink()
+        return result
+
+    monkeypatch.setattr(cli, "_setup_manual_signing", sign_then_remove)
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert "mandatory verification failed" in output.err
+    assert "VERIFIED:" not in output.out
+    assert "sealrun launch" not in output.out
+    assert "sealrun anchor" not in output.out
 
 
 def test_setup_stage5_does_not_overwrite_existing_signed_manifest_without_approval(

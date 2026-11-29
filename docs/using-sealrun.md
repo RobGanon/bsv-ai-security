@@ -24,17 +24,21 @@ sealrun command is the real one you would use with a real model.
 pip install -e .
 ```
 
-## Guided setup (Stages 1–5)
+## Guided setup (Stages 1–7)
 
-Run the first two setup stages with:
+Start the wizard as the privileged launcher:
 
 ```bash
-sealrun setup
+sudo sealrun setup
 ```
 
-The wizard checks Python 3.10+, pip, and that SealRun is installed and
-importable. If SealRun is not installed, it displays `pip install -e .`
-and asks before running the install. Declining stops the setup.
+The wizard requires `sudo` because Stage 7 uses the privileged v2
+launcher to drop the demo command to the invoking user's `SUDO_UID` and
+`SUDO_GID`. It refuses to continue when that non-root identity is
+unavailable; it never runs the demo as root. The wizard checks Python
+3.10+, pip, and that SealRun is installed and importable. If SealRun is
+not installed, it displays `pip install -e .` and asks before running
+the install. Declining stops the setup.
 
 After the checks pass, it creates a demo keypair at
 `keys/private.wif` and `keys/public.pub`. If either file already exists,
@@ -63,7 +67,7 @@ Stage 5 displays the unsigned manifest again for review and prints the
 existing manual signing command:
 
 ```bash
-sealrun manifest-sign \
+sudo sealrun manifest-sign \
   --manifest state/manifest.json \
   --private-key keys/private.wif \
   --output state/manifest.signed.json
@@ -75,10 +79,30 @@ explicit approval before showing the command and checks that its mtime or
 size changed before handing it off. After you confirm that signing
 succeeded, setup checks that the signed manifest exists and is nonempty
 and readable, then hands off its path as **not verified**.
-Stage 5 does not validate the JSON or signature; Stage 6 must verify the
-signature and artifact hashes before any launch or anchoring. Stage 5
-does not verify, launch, or anchor, and stops if signing is refused or
-the signed file is unavailable.
+Stage 5 does not validate the JSON or signature; Stage 6 verifies the
+signature and artifact hashes before Stage 7 can run. Stage 5 does not
+sign, verify, launch, or anchor, and stops if signing is refused or the
+signed file is unavailable.
+
+Stage 6 passes the just-verified envelope directly to Stage 7; Stage 7
+does not reopen the manifest. After explicit confirmation, it calls the
+real v2 `launch()` path with `--min-release-seq` equal to the verified
+manifest's `release_seq`, a dedicated journal under the privileged
+account's `~/.local/state/sealrun/`, and the invoking user's uid/gid.
+The journal location is separate from the artifact and manifest state;
+an existing journal is refused rather than reused or overwritten. The
+new journal directory is checked against the v2 §5.7 isolation rules.
+The first launch deliberately omits `--checkpoint-cache`: with no
+nonce-bearing v2 event
+yet, the first-launch exception uses checkpoint 0 and the `v2_launch`
+event seeds the journal identity. Do not bootstrap a cache here; that
+belongs to the later anchoring step.
+
+The demo command reads each `SEALRUN_ARTIFACT_*` file descriptor and
+prints a byte representation of its contents (the built-in demo files
+are text); it does not reopen artifact paths. A launch or demo command
+failure stops setup. Signing remains manual, and Stage 7 does not sign,
+anchor, or create a checkpoint cache.
 
 ## The example setup
 

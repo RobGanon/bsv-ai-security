@@ -1,20 +1,33 @@
 import hashlib
 import json
+import os
 import stat
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import sealrun.cli as cli
+import sealrun.launcher as launcher_module
 from sealrun.core import (
     load_private_key,
     load_public_key,
     sign_manifest as core_sign_manifest,
 )
+from sealrun.launcher import launch as actual_launch
 
 
 _DEFAULT_SIGNED_MANIFEST = object()
+
+
+@pytest.fixture(autouse=True)
+def _stage7_test_environment(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "_setup_caller_identity", lambda: (1000, 1000))
+    monkeypatch.setattr(
+        cli, "_setup_journal_path", lambda child_uid: tmp_path / "journal.jsonl"
+    )
+    monkeypatch.setattr(cli, "launch", lambda *args, **kwargs: 0)
 
 
 def _set_environment(
@@ -66,7 +79,10 @@ def _set_responses(
         try:
             response = next(answers)
         except StopIteration:
-            pytest.fail(f"unexpected setup prompt: {prompt}")
+            if prompt.startswith("Run the first verified launch"):
+                response = "yes"
+            else:
+                pytest.fail(f"unexpected setup prompt: {prompt}")
         if (
             prompt.startswith("After running it successfully")
             and response.strip().lower() in {"y", "yes"}
@@ -559,9 +575,9 @@ def test_setup_stage5_manual_signing_flows_into_stage6_verification(
     received_manifests = []
     after_verification = cli._setup_after_verification
 
-    def capture_verified_manifest(manifest):
+    def capture_verified_manifest(manifest, **kwargs):
         received_manifests.append(manifest)
-        return after_verification(manifest)
+        return after_verification(manifest, **kwargs)
 
     monkeypatch.setattr(
         cli, "_setup_after_verification", capture_verified_manifest
@@ -583,7 +599,7 @@ def test_setup_stage5_manual_signing_flows_into_stage6_verification(
     assert "Review the unsigned manifest. This exact payload will be signed:" in output
     assert '"sha256":' in output
     assert (
-        "sealrun manifest-sign --manifest state/manifest.json --private-key "
+        "sudo sealrun manifest-sign --manifest state/manifest.json --private-key "
         f"{private_path} --output state/manifest.signed.json"
     ) in output
     assert "Stage 5 will not run the signing command or access the private key." in output
@@ -591,9 +607,152 @@ def test_setup_stage5_manual_signing_flows_into_stage6_verification(
     assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output
     assert "Stage 6 — Mandatory manifest verification" in output
     assert "VERIFIED: 1 artifact(s): artifact.txt" in output
-    assert "Stage 6 complete: verified manifest handed off for Stage 7 (first launch)." in output
+    assert "Stage 7 complete: the verified artifacts were read through their descriptors." in output
     assert "sealrun launch" not in output
     assert "sealrun anchor" not in output
+
+
+def test_setup_stage7_hands_verified_envelope_to_v2_launch_and_reads_descriptors(
+    tmp_path, monkeypatch, capsys
+):
+    run_child = subprocess.run
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("verified demo bytes\n", encoding="utf-8")
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    events = []
+    verify = cli._setup_verify
+
+    def verify_and_capture(*args):
+        envelope = verify(*args)
+        events.append(("verified", envelope))
+        return envelope
+
+    def launch_and_supply_descriptor(root, envelope, public_key, command, **kwargs):
+        events.append(("launch", envelope, kwargs))
+        assert events[0][0] == "verified"
+        assert envelope is events[0][1]
+        assert envelope["payload"]["release_seq"] == 7
+        assert kwargs["mode"] == "v2"
+        assert kwargs["min_release_seq"] == 7
+        assert "checkpoint_cache" not in kwargs
+        assert kwargs["uid"] == 1000
+        assert kwargs["gid"] == 1000
+        assert kwargs["journal"] == tmp_path / "journal.jsonl"
+
+        read_fd, write_fd = os.pipe()
+        try:
+            os.write(write_fd, b"verified demo bytes\n")
+            os.close(write_fd)
+            child_env = {
+                "PATH": os.environ.get("PATH", ""),
+                "SEALRUN_ARTIFACT_ARTIFACT_TXT": f"/proc/self/fd/{read_fd}",
+            }
+            result = run_child(
+                command,
+                env=child_env,
+                pass_fds=(read_fd,),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        finally:
+            os.close(read_fd)
+        assert result.returncode == 0
+        assert "verified demo bytes" in result.stdout
+        return result.returncode
+
+    monkeypatch.setattr(cli, "_setup_verify", verify_and_capture)
+    monkeypatch.setattr(cli, "launch", launch_and_supply_descriptor)
+    _set_responses(
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "7", "yes", "yes"],
+    )
+
+    assert cli.main(
+        _setup_args(tmp_path / "private.wif", tmp_path / "public.pub")
+    ) == 0
+    assert [event[0] for event in events] == ["verified", "launch"]
+    output = capsys.readouterr().out
+    assert "Stage 7 complete" in output
+
+
+def test_setup_stage7_refuses_to_start_without_privilege(tmp_path, monkeypatch, capsys):
+    _set_environment(monkeypatch)
+
+    def refuse_unprivileged_setup():
+        raise cli.VerificationError("Stage 7 requires a privileged launcher")
+
+    monkeypatch.setattr(cli, "_setup_caller_identity", refuse_unprivileged_setup)
+
+    assert cli.main(
+        _setup_args(tmp_path / "private.wif", tmp_path / "public.pub")
+    ) == 1
+    assert "Stage 7 requires a privileged launcher" in capsys.readouterr().err
+    assert not (tmp_path / "private.wif").exists()
+    assert not (tmp_path / "public.pub").exists()
+    assert not (tmp_path / "state" / "manifest.json").exists()
+
+
+def test_setup_stage7_launch_failure_stops_without_continue_anyway(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+
+    def fail_launch(*args, **kwargs):
+        raise cli.VerificationError("synthetic v2 launch refusal")
+
+    monkeypatch.setattr(cli, "launch", fail_launch)
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert "Stage 7 first launch failed: synthetic v2 launch refusal" in output.err
+    assert "continue-anyway" in output.err
+    assert "Stage 7 complete" not in output.out
+
+
+def test_v2_launch_refuses_manifest_below_pinned_minimum(tmp_path, monkeypatch):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    result, _, public_path = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+    assert result == 0
+
+    envelope = cli._read_json(Path("state/manifest.signed.json"))
+    marker = tmp_path / "child-ran"
+    monkeypatch.setattr(
+        launcher_module, "assert_journal_writer_isolation", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(launcher_module, "_require_v2_supervision", lambda: None)
+    monkeypatch.setattr(
+        launcher_module, "pin_journal_identity", lambda journal: None
+    )
+    with pytest.raises(cli.VerificationError, match="rollback"):
+        actual_launch(
+            tmp_path,
+            envelope,
+            load_public_key(public_path),
+            [
+                cli.sys.executable,
+                "-c",
+                f"from pathlib import Path; Path({str(marker)!r}).touch()",
+            ],
+            mode="v2",
+            journal=tmp_path / "v2-journal.jsonl",
+            uid=1000,
+            gid=1000,
+            min_release_seq=2,
+        )
+    assert not marker.exists()
 
 
 def test_setup_stage5_stops_when_manual_signing_is_refused(
@@ -640,6 +799,12 @@ def test_setup_stage6_stops_on_bad_signature(
     signed_manifest_bytes = (
         b'{"payload": {"release_seq": 1}, "signature": "invalid-signature"}\n'
     )
+    launch_calls = []
+    monkeypatch.setattr(
+        cli,
+        "launch",
+        lambda *args, **kwargs: launch_calls.append((args, kwargs)),
+    )
 
     result, _, _ = _run_setup_with_responses(
         tmp_path,
@@ -656,6 +821,7 @@ def test_setup_stage6_stops_on_bad_signature(
     assert "Signed manifest received:" in output.out
     assert "NOT VERIFIED. Stage 6 must verify the signature and artifact hashes" in output.out
     assert "mandatory verification failed" in output.err
+    assert launch_calls == []
 
 
 def test_setup_stage6_stops_on_tampered_signed_payload(

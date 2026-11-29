@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import pwd
 import shlex
 import shutil
 import stat
@@ -58,6 +59,7 @@ from .core import (
     VerificationError,
     _no_duplicate_object,
     append_audit_event,
+    assert_journal_writer_isolation,
     create_manifest,
     generate_keypair,
     load_private_key,
@@ -70,6 +72,7 @@ from .core import (
     verify_audit_journal_report,
     verify_manifest,
 )
+from .checkpoint_seq import validate_checkpoint_seq
 from .launcher import (
     launch,
     resolve_gid,
@@ -243,6 +246,7 @@ def _setup_manual_signing(
         )
 
     command = [
+        "sudo",
         "sealrun",
         "manifest-sign",
         "--manifest",
@@ -329,11 +333,150 @@ def _setup_verify(
     return envelope
 
 
-def _setup_after_verification(verified_manifest: dict) -> int:
+def _setup_caller_identity() -> tuple[int, int]:
+    if os.geteuid() != 0:
+        raise VerificationError(
+            "Stage 7 requires a privileged launcher so it can drop the demo "
+            "command to your unprivileged user. Start setup with sudo."
+        )
+    try:
+        uid = int(os.environ["SUDO_UID"], 10)
+        gid = int(os.environ["SUDO_GID"], 10)
+    except (KeyError, ValueError) as exc:
+        raise VerificationError(
+            "Stage 7 requires sudo's invoking-user identity (SUDO_UID and "
+            "SUDO_GID); refusing to run the demo as root."
+        ) from exc
+    if uid <= 0 or gid <= 0:
+        raise VerificationError(
+            "Stage 7 requires a non-root invoking uid and gid; refusing to "
+            "run the demo as root."
+        )
+    return uid, gid
+
+
+def _setup_journal_path(child_uid: int) -> Path:
+    try:
+        root_home = Path(pwd.getpwuid(0).pw_dir)
+    except (KeyError, OSError) as exc:
+        raise VerificationError(
+            f"cannot locate the privileged account's home directory: {exc}"
+        ) from exc
+    root_home = Path(os.path.abspath(root_home))
+
+    ancestors = [root_home, *root_home.parents]
+    for path in ancestors:
+        try:
+            info = path.lstat()
+        except OSError as exc:
+            raise VerificationError(
+                f"cannot inspect isolated journal ancestor {path}: {exc}"
+            ) from exc
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) & 0o022
+        ):
+            raise VerificationError(
+                f"journal ancestor {path} is not a root-owned, "
+                "non-writable directory"
+            )
+
+    directory = root_home
+    for name in (".local", "state", "sealrun"):
+        directory = directory / name
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise VerificationError(
+                f"cannot prepare isolated journal directory {directory}: {exc}"
+            ) from exc
+        try:
+            info = directory.lstat()
+        except OSError as exc:
+            raise VerificationError(
+                f"cannot inspect isolated journal directory {directory}: {exc}"
+            ) from exc
+        if (
+            stat.S_ISLNK(info.st_mode)
+            or not stat.S_ISDIR(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) & 0o022
+        ):
+            raise VerificationError(
+                f"journal directory {directory} is not root-owned and "
+                "non-writable by group or others"
+            )
+
+    journal = directory / "journal.jsonl"
+    if os.path.lexists(journal):
+        raise VerificationError(
+            f"v2 journal already exists at {journal}; refusing to reuse or "
+            "overwrite existing state during the first launch"
+        )
+    assert_journal_writer_isolation(journal, child_uid)
+    return journal
+
+
+def _setup_after_verification(
+    verified_manifest: dict,
+    *,
+    root: Path,
+    public_key_path: Path,
+    child_uid: int,
+    child_gid: int,
+) -> int:
+    print("\nStage 7 — First verified v2 launch")
     print(
-        "Stage 6 complete: verified manifest handed off for "
-        "Stage 7 (first launch)."
+        f"The demo command will run as uid={child_uid}, gid={child_gid}; "
+        "the launcher remains privileged and drops the child before exec."
     )
+    if not _confirm_setup("Run the first verified launch now? [y/N]: "):
+        print("Setup stopped: the first launch was not approved.", file=sys.stderr)
+        return 1
+
+    try:
+        payload = verified_manifest.get("payload")
+        if not isinstance(payload, dict):
+            raise VerificationError("verified manifest has no payload object")
+        release_seq = validate_checkpoint_seq(payload.get("release_seq"))
+        journal = _setup_journal_path(child_uid)
+        public_key = load_public_key(public_key_path)
+        demo_command = (
+            "import os\n"
+            "for name in sorted(os.environ):\n"
+            "    if name.startswith('SEALRUN_ARTIFACT_'):\n"
+            "        fd = int(os.environ[name].rsplit('/', 1)[1])\n"
+            "        with os.fdopen(fd, 'rb') as artifact:\n"
+            "            print(f'{name}: {artifact.read()!r}')\n"
+        )
+        result = launch(
+            root,
+            verified_manifest,
+            public_key,
+            [sys.executable, "-c", demo_command],
+            min_release_seq=release_seq,
+            uid=child_uid,
+            gid=child_gid,
+            mode="v2",
+            journal=journal,
+        )
+    except (OSError, ValueError, VerificationError) as exc:
+        print(f"ERROR: Stage 7 first launch failed: {exc}", file=sys.stderr)
+        print("Setup stopped; no continue-anyway path is available.", file=sys.stderr)
+        return 1
+
+    if result != 0:
+        print(
+            f"ERROR: Stage 7 demo command exited with status {result}. "
+            "Setup stopped.",
+            file=sys.stderr,
+        )
+        return 1
+    print("Stage 7 complete: the verified artifacts were read through their descriptors.")
     return 0
 
 
@@ -545,6 +688,12 @@ def _create_demo_artifacts() -> tuple[Path, list[Path]] | None:
 def _setup(
     args, *, on_verified: Callable[[dict], int] | None = None
 ) -> int:
+    try:
+        child_uid, child_gid = _setup_caller_identity()
+    except VerificationError as exc:
+        print(f"Setup stopped: {exc}", file=sys.stderr)
+        return 1
+
     python_ok, pip_available, installed, sealrun_ok = _check_setup_environment()
     if not installed:
         print(
@@ -728,10 +877,15 @@ def _setup(
     )
     if verified_manifest is None:
         return 1
-    continuation = (
-        _setup_after_verification if on_verified is None else on_verified
+    if on_verified is not None:
+        return on_verified(verified_manifest)
+    return _setup_after_verification(
+        verified_manifest,
+        root=root,
+        public_key_path=args.public_key,
+        child_uid=child_uid,
+        child_gid=child_gid,
     )
-    return continuation(verified_manifest)
 
 
 def main(argv=None):
@@ -783,7 +937,8 @@ def main(argv=None):
                         "required in v2 mode")
     p.add_argument("--checkpoint-cache", type=Path, default=None,
                    help="v2 only: append-only anchored release checkpoint cache; "
-                        "required in v2 mode (a missing cache is not checkpoint 0)")
+                        "omit only for a first launch before any nonce-bearing "
+                        "v2 event; required for a seeded journal")
     p.add_argument("--cache-key", type=Path, default=None,
                    help="v2 only: deployment key file that authenticates the "
                         "checkpoint cache records (default: <cache-dir>/cache.key)")

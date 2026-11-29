@@ -1336,18 +1336,21 @@ def launch(
     at the point of invocation, rather than trying to infer compliance
     from records later.
 
-    A v2 launch also requires both ``min_release_seq`` and
-    ``checkpoint_cache`` (§8, freeze decision 4). ``checkpoint_cache`` is
-    the append-only anchored checkpoint store read by
+    A v2 launch requires ``min_release_seq`` and ``journal`` (§8, freeze
+    decision 4). ``checkpoint_cache`` is the append-only anchored
+    checkpoint store read by
     :func:`sealrun.checkpoint_cache.read_checkpoint_cache`; the launcher
     verifies every record's ``record_mac`` under the deployment key (by
     default ``<cache-dir>/cache.key``, overridden with ``cache_key``),
     binds its anchored prefix and journal identity to the journal, and
     requires the manifest's sequence to be at least the anchored
-    ``release_seq``. Omitting either
-    value, or supplying ``min_release_seq`` below the anchored checkpoint,
-    refuses the launch and records ``v2_launch_failed`` without running the
-    child. A missing cache is never treated as checkpoint 0.
+    ``release_seq``. Once the journal has a nonce-bearing v2 event, a
+    missing cache refuses the launch and records ``v2_launch_failed``
+    without running the child; a missing cache is never treated as
+    checkpoint 0 for a seeded journal. For a first launch only, a missing
+    cache with no nonce-bearing v2 event uses checkpoint 0 and the
+    ``v2_launch`` event seeds the journal identity. Supplying
+    ``min_release_seq`` below the anchored checkpoint also refuses.
 
     ``executable_binding`` is ``"record-only"`` by default (§5.3): the v2
     launch record names the executable as given, the effective ``PATH``,

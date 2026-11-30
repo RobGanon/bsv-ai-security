@@ -358,6 +358,40 @@ to run the whole ceremony yourself on testnet play money.
 - [`SECURITY.md`](../SECURITY.md) — how to report a vulnerability
   privately.
 
+## Updating
+
+Check the version you have:
+
+```bash
+sealrun --version
+```
+
+```
+sealrun 0.6.0rc1
+```
+
+If you installed from PyPI, update with:
+
+```bash
+pip install --upgrade sealrun
+```
+
+To get a specific version instead:
+
+```bash
+pip install sealrun==0.6.0rc1
+```
+
+If you installed from a clone with `pip install -e .`, update by
+pulling main in the clone folder — no reinstall needed:
+
+```bash
+git pull
+```
+
+New features only arrive with a new PyPI release; main is ahead of
+PyPI. Docs-only changes, like this guide, do not need a new release.
+
 ## Uninstalling
 
 To remove SealRun completely, remove the package, the state

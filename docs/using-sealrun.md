@@ -357,3 +357,39 @@ to run the whole ceremony yourself on testnet play money.
   security review, including known limitations.
 - [`SECURITY.md`](../SECURITY.md) — how to report a vulnerability
   privately.
+
+## Uninstalling
+
+To remove SealRun completely, remove the package, the state
+directory, and the files the wizard created.
+
+Remove the package:
+
+```bash
+pip uninstall sealrun
+```
+
+Remove the state directory (the audit journal lives here):
+
+```bash
+rm -rf ~/.local/state/sealrun/
+```
+
+If you ran the wizard with `sudo`, also remove the privileged copy:
+
+```bash
+sudo rm -rf /root/.local/state/sealrun/
+```
+
+Remove the wizard-created `keys/` and `state/` folders from the
+folder where you ran setup, and delete the repo clone if you cloned
+it:
+
+```bash
+rm -rf keys/ state/
+```
+
+Deleting `keys/private.wif` is fine if you only want to verify old
+work later — verification needs only the public key and the signed
+manifests. Anything already anchored stays on the public testnet
+ledger (hashes only, no private data) and cannot be removed.

@@ -204,6 +204,45 @@ def _confirm_setup(prompt: str) -> bool:
     return response in {"y", "yes"}
 
 
+# Progress display for `sealrun setup`: a live, plain-text checklist of the
+# seven stages. Display only — it never changes what is sealed, signed,
+# verified, or journaled. Plain print() lines, ASCII marks only, so the
+# output survives piping, logging, copy-paste, and terminal capture.
+_SETUP_PROGRESS_STAGES = (
+    (1, "Environment", "Python, pip, SealRun installed"),
+    (2, "Keys", "demo keypair"),
+    (3, "Artifacts", "files to seal"),
+    (4, "Manifest", "unsigned, awaiting signing"),
+    (5, "Manual signing", "you sign in a second terminal"),
+    (6, "Verification", "signature and artifact hashes"),
+    (7, "First verified launch", ""),
+)
+
+
+def _setup_progress_header() -> None:
+    """Print the setup checklist once, before the first stage runs."""
+    print("\nSealRun setup — 7 stages\n")
+    for number, name, detail in _SETUP_PROGRESS_STAGES:
+        suffix = f" — {detail}" if detail else ""
+        print(f"[ ] {number}. {name}{suffix}")
+
+
+def _setup_progress_start(number: int, name: str) -> None:
+    print(f"[>] {number}. {name} ...")
+
+
+def _setup_progress_done(number: int, name: str, detail: str) -> None:
+    print(f"[✓] {number}. {name} — {detail}")
+
+
+def _setup_progress_waiting(number: int, name: str, detail: str) -> None:
+    print(f"[>] {number}. {name} — waiting for you: {detail}")
+
+
+def _setup_progress_failed(stage: str, detail: str) -> None:
+    print(f"[✗] {stage} — {detail}", file=sys.stderr)
+
+
 def _setup_manual_signing(
     manifest_path: Path, signed_manifest_path: Path, private_key_path: Path
 ) -> int:
@@ -258,6 +297,11 @@ def _setup_manual_signing(
     ]
     print("Run this existing SealRun command manually:")
     print(" ".join(shlex.quote(part) for part in command))
+    _setup_progress_waiting(
+        5,
+        "Manual signing",
+        "run the signing command in a second terminal, then answer yes here",
+    )
     if not _confirm_setup(
         "After running it successfully, continue with the signed manifest? [y/N]: "
     ):
@@ -853,6 +897,7 @@ def _setup_self_check_report(report: dict) -> None:
 def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None) -> int:
     def stop(stage: str, detail: str, code: int = 1) -> int:
         report["stop"] = {"stage": stage, "detail": detail}
+        _setup_progress_failed(stage, detail)
         return code
 
     report["current_stage"] = "Stage 7 preflight"
@@ -861,8 +906,15 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     except VerificationError as exc:
         print(f"Setup stopped: {exc}", file=sys.stderr)
         return stop("Stage 7 preflight", str(exc))
+    try:
+        caller_name = pwd.getpwuid(child_uid).pw_name
+    except (KeyError, OSError):
+        caller_name = f"uid {child_uid}"
+    print(f"[✓] Preflight — running as sudo for {caller_name}")
+    _setup_progress_header()
 
     report["current_stage"] = "Stage 1 — environment"
+    _setup_progress_start(1, "Environment")
     (
         python_ok,
         pip_available,
@@ -953,7 +1005,14 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
                 "required environment checks did not pass after installation",
             )
 
+    _setup_progress_done(
+        1,
+        "Environment",
+        f"Python {report['environment']['python_version']}, pip available, "
+        "SealRun importable",
+    )
     report["current_stage"] = "Stage 2 — keys"
+    _setup_progress_start(2, "Keys")
     print()
     print(
         "WARNING: These are DEMONSTRATION keys. Production keys stay offline "
@@ -1003,8 +1062,10 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     print(f"Public key: {public_key.hex()}")
     print("Key info: secp256k1; compressed 33-byte public key; testnet WIF encoding.")
     print(f"Public key SHA-256: {hashlib.sha256(public_key).hexdigest()}")
+    _setup_progress_done(2, "Keys", "demo keypair generated")
 
     report["current_stage"] = "Stage 3 — artifacts"
+    _setup_progress_start(3, "Artifacts")
     artifact_source = _choose_artifact_source()
     if artifact_source is None:
         print("Setup stopped: no artifact source was selected.", file=sys.stderr)
@@ -1045,10 +1106,12 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         return stop("Stage 3 — artifacts", "artifact list was not confirmed")
 
     print(f"Stage 3 complete: {len(artifacts)} artifact(s) confirmed.")
+    _setup_progress_done(3, "Artifacts", f"{len(artifacts)} artifact(s) confirmed")
     if demo_root is not None:
         print(f"Demo artifacts remain in: {demo_root}")
 
     report["current_stage"] = "Stage 4 — manifest"
+    _setup_progress_start(4, "Manifest")
     manifest_path = Path("state/manifest.json")
     report["manifest"]["path"] = manifest_path
     if os.path.lexists(manifest_path):
@@ -1091,9 +1154,11 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     print("Unsigned manifest contents (the exact payload Stage 5 will sign):")
     print(manifest_json, end="")
     print("Stage 4 complete. The manifest is unsigned; signing was not run.")
+    _setup_progress_done(4, "Manifest", "unsigned manifest written")
     signed_manifest_path = Path("state/manifest.signed.json")
     report["signing"]["path"] = signed_manifest_path
     report["current_stage"] = "Stage 5 — manual signing"
+    _setup_progress_start(5, "Manual signing")
     signing_result = _setup_manual_signing(
         manifest_path,
         signed_manifest_path,
@@ -1112,8 +1177,10 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         "produced/refreshed and confirmed this run by the manual command; "
         "the wizard did not sign"
     )
+    _setup_progress_done(5, "Manual signing", "signed manifest received")
 
     report["current_stage"] = "Stage 6 — verification"
+    _setup_progress_start(6, "Verification")
     verified_manifest = _setup_verify(
         signed_manifest_path,
         root,
@@ -1125,6 +1192,11 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
             "Stage 6 — verification",
             report["stage6"]["detail"],
         )
+    _setup_progress_done(
+        6,
+        "Verification",
+        f"{report['stage6']['artifact_count']} artifact(s) verified",
+    )
     if on_verified is not None:
         report["stage7"] = {
             "status": "not run",
@@ -1141,6 +1213,7 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         report["outcome"] = {"status": "stage6_complete"}
         return result
     report["current_stage"] = "Stage 7 — launch"
+    _setup_progress_start(7, "First verified launch")
     result = _setup_after_verification(
         verified_manifest,
         root=root,
@@ -1155,6 +1228,9 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
             report["stage7"]["detail"],
             result,
         )
+    _setup_progress_done(
+        7, "First verified launch", "verified artifacts read through their descriptors"
+    )
     return result
 
 

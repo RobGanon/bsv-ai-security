@@ -1298,3 +1298,110 @@ def test_setup_stage5_rejects_unrefreshed_existing_signed_manifest(
     assert "signed manifest was not refreshed" in output.err
     assert "Signed manifest received:" not in output.out
     assert "NOT VERIFIED." not in output.out
+
+
+_PROGRESS_CHECKLIST_LINES = (
+    "[ ] 1. Environment — Python, pip, SealRun installed",
+    "[ ] 2. Keys — demo keypair",
+    "[ ] 3. Artifacts — files to seal",
+    "[ ] 4. Manifest — unsigned, awaiting signing",
+    "[ ] 5. Manual signing — you sign in a second terminal",
+    "[ ] 6. Verification — signature and artifact hashes",
+    "[ ] 7. First verified launch",
+)
+
+
+def test_setup_progress_display_shows_checklist_and_one_tick_per_stage(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "4"],
+    )
+
+    output = capsys.readouterr()
+    assert result == 0
+    assert output.out.count("SealRun setup — 7 stages") == 1
+    for line in _PROGRESS_CHECKLIST_LINES:
+        assert output.out.count(line) == 1
+    assert output.out.count("[✓] Preflight — running as sudo for ") == 1
+    assert output.out.count("[>] 1. Environment ...") == 1
+    assert output.out.count("[✓] 1. Environment — Python 3.11.0, pip available, SealRun importable") == 1
+    assert output.out.count("[>] 2. Keys ...") == 1
+    assert output.out.count("[✓] 2. Keys — demo keypair generated") == 1
+    assert output.out.count("[>] 3. Artifacts ...") == 1
+    assert output.out.count("[✓] 3. Artifacts — 1 artifact(s) confirmed") == 1
+    assert output.out.count("[>] 4. Manifest ...") == 1
+    assert output.out.count("[✓] 4. Manifest — unsigned manifest written") == 1
+    assert output.out.count("[>] 5. Manual signing ...") == 1
+    assert output.out.count("[✓] 5. Manual signing — signed manifest received") == 1
+    assert output.out.count("[>] 6. Verification ...") == 1
+    assert output.out.count("[✓] 6. Verification — 1 artifact(s) verified") == 1
+    assert output.out.count("[>] 7. First verified launch ...") == 1
+    assert output.out.count(
+        "[✓] 7. First verified launch — verified artifacts read through "
+        "their descriptors"
+    ) == 1
+    assert "[✗]" not in output.out
+    assert "[✗]" not in output.err
+    assert "Self-check report: COMPLETE" in output.out
+
+
+def test_setup_progress_display_marks_failing_stage_and_stops(
+    tmp_path, monkeypatch, capsys
+):
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    private_path.write_text("private-key-bytes", encoding="utf-8")
+    private_path.chmod(0o644)
+    public_path.write_text("public-key-bytes", encoding="utf-8")
+
+    result, _, _ = _run_setup_with_responses(
+        tmp_path, monkeypatch, ["no"]
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert output.out.count("SealRun setup — 7 stages") == 1
+    assert "[>] 1. Environment ..." in output.out
+    assert "[✓] 1. Environment —" in output.out
+    assert "[>] 2. Keys ..." in output.out
+    assert (
+        "[✗] Stage 2 — keys — existing key overwrite was declined" in output.err
+    )
+    assert "[✓] 2. Keys" not in output.out
+    assert "[>] 3." not in output.out
+    assert "[✓] 3." not in output.out
+    assert "[>] 4." not in output.out
+    assert "[>] 5." not in output.out
+    assert "[>] 6." not in output.out
+    assert "[>] 7." not in output.out
+    assert "Self-check report: STOPPED at Stage 2 — keys" in output.out
+
+
+def test_setup_progress_display_shows_stage5_waiting_line(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "4"],
+    )
+
+    output = capsys.readouterr().out
+    assert result == 0
+    waiting_line = (
+        "[>] 5. Manual signing — waiting for you: run the signing command "
+        "in a second terminal, then answer yes here"
+    )
+    assert output.count(waiting_line) == 1
+    assert output.index(waiting_line) < output.index("Signed manifest received:")
+    # The confirm prompt itself is not printed: the test harness answers
+    # input() without echoing the prompt, so ordering against it is
+    # asserted by code inspection (the waiting line is printed immediately
+    # before the _confirm_setup call in _setup_manual_signing).

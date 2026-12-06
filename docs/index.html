@@ -673,6 +673,7 @@
         <div class="flow-line" aria-label="Typical SealRun flow">
           manifest <span class="arr">→</span> sign <span class="arr">→</span> verify <span class="arr">→</span> launch <span class="arr">→</span> journal <span class="arr">→</span> verify journal <span class="arr">→</span> anchor <span style="color:#5f7268">(optional)</span>
         </div>
+        <p class="install-note"><strong>Seal first, then launch.</strong> <code>sealrun setup</code> walks you through creating and signing the manifest — SealRun only launches the AI after verification passes.</p>
         <p class="install-note">Then follow the README in the repo for the step-by-step walkthrough — including the full anchor signing ceremony, written so independent testers can run it themselves and check every step. Launch flow v2 is merged and covered by the project's own functional and adversarial test suite; your own testing on a real machine is exactly what's wanted next.</p>
       </div>
     </section>

@@ -29,6 +29,56 @@ Watch the complete v2 demo (90 seconds): [SealRun — verify an AI run before it
 
 Earlier 19-second demo (v1 flow): [SealRun — verify an AI run before it starts, prove it afterwards](https://youtu.be/6z6a17UsD4g) — three tamper attempts, all caught. It shows the v1 launch flow with a stand-in workload — a small script, not a real model run — and the audit-journal check afterwards. It doesn't show the current v2 launch flow or BSV anchoring.
 
+## See it working
+
+These screenshots are from a real run of the setup wizard on Linux — the
+same steps you would follow. No staging, no mockups.
+
+### 1. Run the setup wizard
+
+```bash
+sealrun setup
+```
+
+Answer the prompts as they come. The wizard checks your environment
+(Python, pip, SealRun itself), creates a demo keypair, and prepares the
+files to seal. The checklist on screen shows where you are in the 7
+stages, so you always know what has happened and what is next.
+
+![The setup wizard working through its 7 stages](docs/images/wizard-progress-stages-1-3.png)
+
+### 2. Sign the manifest yourself
+
+The wizard stops at signing and shows you the exact command to run. Open
+a second terminal and run it:
+
+```bash
+sudo sealrun manifest-sign --manifest state/manifest.json --private-key keys/private.wif --output state/manifest.signed.json
+```
+
+Then answer yes in the wizard to continue. You sign the manifest
+yourself — the wizard never touches your private key — so only you can
+approve what is allowed to run.
+
+![Signing the manifest in a second terminal](docs/images/manual-signing-second-terminal.png)
+
+### 3. The wizard verifies before anything runs
+
+This step is automatic once you confirm the signed manifest. The wizard
+checks the manifest signature and the hash of every artifact against it.
+If anything was changed, swapped, or forged, it stops here — nothing
+launches.
+
+![The wizard verifying the manifest and artifacts](docs/images/verification-stage-6.png)
+
+### 4. The first verified launch, with a receipt
+
+Answer yes to run the first verified launch. SealRun launches the AI only
+after verification, drops privileges so the work runs unprivileged, and
+prints a receipt showing what ran and what was checked.
+
+![The launch receipt for the first verified launch](docs/images/launch-receipt-full.png)
+
 SealRun proves what your AI actually ran — not whether it behaved well,
 and not whether its outputs were true. Try it, then try breaking it:
 

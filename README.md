@@ -82,8 +82,8 @@ prints a receipt showing what ran and what was checked.
 SealRun proves what your AI actually ran — not whether it behaved well,
 and not whether its outputs were true. Try it, then try breaking it:
 
-1. Clone the repo and `pip install -e .` (no PyPI package or one-command
-   install yet — stated, not hidden).
+1. Install the release candidate from PyPI: `pip install sealrun==0.6.0rc1`
+   (or clone the repo and `pip install -e .` for the latest main).
 2. Follow the worked example in
    [`docs/using-sealrun.md`](docs/using-sealrun.md): `sealrun keygen`,
    `manifest-create`, `manifest-sign`, `verify`, `launch`.

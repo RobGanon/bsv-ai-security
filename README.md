@@ -82,8 +82,11 @@ prints a receipt showing what ran and what was checked.
 SealRun proves what your AI actually ran — not whether it behaved well,
 and not whether its outputs were true. Try it, then try breaking it:
 
-1. Install the release candidate from PyPI: `pip install sealrun==0.6.0rc1`
-   (or clone the repo and `pip install -e .` for the latest main).
+1. Install the release candidate: `uv tool install sealrun==0.6.0rc1`
+   (puts `sealrun` in `~/.local/bin`, which is on PATH on most systems).
+   Or clone the repo and `pip install -e .` for the latest main.
+   No uv yet? Install it first: https://docs.astral.sh/uv/getting-started/installation/
+   If `sealrun` still isn't found after install, check that `~/.local/bin` is on your PATH.
 2. Follow the worked example in
    [`docs/using-sealrun.md`](docs/using-sealrun.md): `sealrun keygen`,
    `manifest-create`, `manifest-sign`, `verify`, `launch`.

@@ -716,6 +716,12 @@
         </div>
       </details>
       <details class="faq">
+        <summary>How does SealRun know which AI to run?</summary>
+        <div class="faq-body">
+          <p>You tell it. When you seal, you list the files that define the run — the model, its config, the system prompt — and the manifest records their fingerprints. When you launch, you name the program that runs the AI on the command line. SealRun hash-checks the sealed files before starting the program. The program itself is recorded by name in the launch record; by default, its bytes aren't hash-checked. An opt-in mode (<code>--executable-binding verified</code>) covers compiled programs — scripts stay recorded by name.</p>
+        </div>
+      </details>
+      <details class="faq">
         <summary>Can the AI forge its own approval or anchor?</summary>
         <div class="faq-body">
           <p>That's exactly what the signing ceremony is designed to prevent. The AI prepares an unsigned anchor transaction; a human reviews the decoded transaction — payload, destination, fee, chain position — and approves it outside the AI's reach. The key lives behind that human gate, and a tampered transaction is refused before signing. Tamper tests of that flow have been run and passed on testnet.</p>

@@ -16,6 +16,8 @@ passed.
 import json
 import os
 import pwd
+import re
+import secrets
 import subprocess
 import sys
 import types
@@ -25,16 +27,27 @@ import pytest
 from sealrun.bsv import PrivKey
 
 import sealrun.launcher as launcher
+from sealrun.checkpoint_cache import (
+    append_checkpoint_cache,
+    cache_key_path,
+    load_cache_key,
+    write_cache_key,
+)
 from sealrun.cli import main
 from sealrun.core import (
     VerificationError,
     create_manifest,
     generate_keypair,
+    journal_genesis_identity,
+    journal_has_genesis_nonce,
     load_private_key,
     manifest_hash,
+    read_journal_prefix,
     sign_manifest,
 )
 from sealrun.launcher import (
+    _RECEIPT_BORDER,
+    _RECEIPT_FOOTER,
     _seal_fd,
     artifact_env_name,
     build_child_environment,
@@ -575,3 +588,192 @@ def test_cli_launch_unknown_uid_is_reported(tmp_path, capsys):
     ])
     assert rc == 1
     assert "unknown user" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# launch receipt box (terminal visual #2)
+# --------------------------------------------------------------------------
+
+def _receipt_lines(out: str) -> list[str]:
+    """The receipt box lines in captured stdout, border to border."""
+    lines = out.splitlines()
+    first = lines.index(_RECEIPT_BORDER)
+    last = len(lines) - 1 - lines[::-1].index(_RECEIPT_BORDER)
+    return lines[first:last + 1]
+
+
+def _v2_deployment_key(cache: Path) -> bytes:
+    """The deployment key for a fixture cache, beside it like bootstrap writes."""
+    key_path = cache_key_path(cache)
+    if key_path.exists():
+        return load_cache_key(key_path)
+    key = secrets.token_bytes(32)
+    write_cache_key(key_path, key)
+    return key
+
+
+def _write_v2_checkpoint(tmp_path: Path, journal: Path, release_seq: int = 0) -> Path:
+    """Create an anchored checkpoint cache matching the journal's prefix.
+
+    A signed cache cannot exist for a journal with no v2 identity: when
+    the journal is not yet seeded the cache is left unwritten and the
+    launch takes the first-launch exception, exactly as a deployment
+    does before its first bootstrap.
+    """
+    path = tmp_path / "checkpoint.jsonl"
+    events, _fragment = read_journal_prefix(journal)
+    if not journal_has_genesis_nonce(events):
+        return path
+    append_checkpoint_cache(
+        path,
+        release_seq=release_seq,
+        anchor_end_seq=len(events),
+        head_hash=events[-1]["event_hash"] if events else "0" * 64,
+        key=_v2_deployment_key(path),
+        journal_identity=journal_genesis_identity(events)["identity"],
+    )
+    return path
+
+
+def _read_journal_events(journal: Path) -> list[dict]:
+    return [
+        json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()
+    ]
+
+
+def _bypass_v2_isolation(monkeypatch) -> None:
+    monkeypatch.setattr(
+        launcher, "assert_journal_writer_isolation", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(
+        launcher, "assert_checkpoint_cache_isolation", lambda *args, **kwargs: None
+    )
+
+
+def _install_v2_spy(monkeypatch, spy) -> None:
+    monkeypatch.setattr(launcher, "subprocess", types.SimpleNamespace(run=spy))
+
+    # v2 launches go through the explicit signal-handling wait loop, not
+    # subprocess.run; route them to the same spy.
+    def run_v2_child(argv, *, pass_fds, child_env, uid, gid, drop_groups, signals):
+        completed = spy(
+            argv, pass_fds=pass_fds, env=child_env, user=uid, group=gid,
+            extra_groups=drop_groups, check=False,
+        )
+        return launcher._V2RunResult(completed.returncode, 0, False)
+
+    monkeypatch.setattr(launcher, "_run_v2_child", run_v2_child)
+
+
+def test_launch_receipt_prints_once_on_v1_success(tmp_path, capsys):
+    root = setup_artifacts(tmp_path)
+    private, envelope = make_signed(root)
+    rc = launch(root, envelope, private.pubkey_compressed(),
+                [sys.executable, "-c", "pass"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert out.count("SealRun launch receipt") == 1
+    assert out.count(_RECEIPT_BORDER) == 4
+    assert "Verified: 2 artifact(s) against the signed manifest" in out
+    assert "Manifest: test-release (seq 1)" in out
+    assert f"Fingerprint: {manifest_hash(envelope)[:12]}..." in out
+    assert "  Run:" not in out  # v1 has no run id
+    assert "Binding: record-only (v1)" in out
+    assert "Sealed: no" in out
+    assert "Exit status: 0" in out
+    assert re.search(r"Duration: \d+\.\d\ds", out)
+    assert "Journal: none -- v1 writes no journal record" in out
+    assert "Anchor: not anchored; anchoring is a separate step" in out
+    assert "This receipt shows the launch was verified and ran." in out
+    # The footer wraps across lines: rejoin the lines between the last two
+    # borders and check the wording exactly.
+    receipt = _receipt_lines(out)
+    borders = [i for i, line in enumerate(receipt) if line == _RECEIPT_BORDER]
+    footer_text = " ".join(
+        line[2:-2].strip() for line in receipt[borders[-2] + 1 : borders[-1]]
+    )
+    assert footer_text == _RECEIPT_FOOTER
+    # The box is fixed-width ASCII: every receipt line is exactly 66 chars.
+    assert all(len(line) == 66 for line in _receipt_lines(out))
+
+
+def test_launch_receipt_prints_on_nonzero_child_exit(tmp_path, capsys):
+    root = setup_artifacts(tmp_path)
+    private, envelope = make_signed(root)
+    rc = launch(root, envelope, private.pubkey_compressed(),
+                [sys.executable, "-c", "import sys; sys.exit(7)"])
+    assert rc == 7
+    out = capsys.readouterr().out
+    assert out.count("SealRun launch receipt") == 1
+    assert "Exit status: 7" in out
+
+
+def test_launch_receipt_absent_on_verification_failure(tmp_path, capsys):
+    root = setup_artifacts(tmp_path)
+    private, envelope = make_signed(root)
+    (root / "model.bin").write_bytes(b"tampered!")
+    with pytest.raises(VerificationError, match="integrity mismatch"):
+        launch(root, envelope, private.pubkey_compressed(), ["true"])
+    assert "SealRun launch receipt" not in capsys.readouterr().out
+
+
+def test_cli_launch_receipt_absent_on_verification_failure(tmp_path, capsys):
+    root, manifest, pub = _write_signed_bundle(tmp_path)
+    (root / "model.bin").write_bytes(b"tampered")
+    rc = main([
+        "launch",
+        "--root", str(root),
+        "--manifest", str(manifest),
+        "--public-key", str(pub),
+        "--", sys.executable, "-c", "pass",
+    ])
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "SealRun launch receipt" not in captured.out
+    assert "ERROR:" in captured.err
+
+
+def test_launch_receipt_failure_never_changes_return_code(
+    tmp_path, capsys, monkeypatch
+):
+    root = setup_artifacts(tmp_path)
+    private, envelope = make_signed(root)
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("receipt printer broke")
+
+    monkeypatch.setattr(launcher, "_print_launch_receipt", _boom)
+    rc = launch(root, envelope, private.pubkey_compressed(),
+                [sys.executable, "-c", "pass"])
+    assert rc == 0
+    captured = capsys.readouterr()
+    assert "SealRun launch receipt" not in captured.out
+    assert "NOTE: launch receipt unavailable" in captured.err
+
+
+def test_launch_receipt_prints_on_v2_success(tmp_path, capsys, monkeypatch):
+    root = setup_artifacts(tmp_path)
+    private, envelope = make_signed(root, release_seq=7)
+    journal = tmp_path / "audit.jsonl"
+    spy = _RunSpy(returncode=0)
+    _bypass_v2_isolation(monkeypatch)
+    _install_v2_spy(monkeypatch, spy)
+    rc = launch(
+        root, envelope, private.pubkey_compressed(), ["python3", "child.py"],
+        mode="v2", journal=journal, uid=12345, gid=12345,
+        min_release_seq=0, checkpoint_cache=_write_v2_checkpoint(tmp_path, journal),
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert out.count("SealRun launch receipt") == 1
+    assert out.count(_RECEIPT_BORDER) == 4
+    events = _read_journal_events(journal)
+    assert len(events) == 2
+    head = events[-1]["event_hash"][:12]
+    assert f"Journal: 2 events, head {head}... (v2)" in out
+    assert "  Run:" in out
+    assert "Binding: record-only" in out
+    assert "Exit status: 0" in out
+    assert f"Fingerprint: {manifest_hash(envelope)[:12]}..." in out
+    assert "Anchor: not anchored; anchoring is a separate step" in out
+    assert all(len(line) == 66 for line in _receipt_lines(out))

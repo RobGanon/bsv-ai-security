@@ -217,6 +217,15 @@
   .hw-benefit span{color:var(--teal)}
   .hw-notes{font-size:13px; color:var(--muted); max-width:720px; margin:18px auto 0; border-top:1px solid var(--line); padding-top:14px}
   .hw-notes p{margin:0 0 8px}
+  /* Wizard screenshots */
+  .shots{display:grid; gap:36px; margin-top:30px}
+  .shot{margin:0}
+  .shot img{display:block; width:100%; height:auto; border:1px solid var(--line-strong); border-radius:12px; box-shadow:var(--shadow)}
+  .shot figcaption{margin-top:14px; max-width:48em}
+  .shot figcaption h3{margin:0 0 8px; font-size:19px}
+  .shot figcaption p{margin:0 0 10px; color:var(--ink-2); font-size:15.5px; line-height:1.6}
+  .shot figcaption p:last-child{margin-bottom:0}
+  .shot figcaption code{font-family:"IBM Plex Mono", monospace; font-size:.88em; background:var(--surface-2); border:1px solid var(--line); padding:1px 5px; border-radius:5px; word-break:break-all}
 </style>
 </head>
 <body>
@@ -498,6 +507,50 @@
         <p><strong>One honest limit:</strong> without an anchor — or a checkpoint you trust — rolling the record back to an older, still-valid copy can’t be spotted on your own machine alone. Anchoring is what closes that gap.</p>
         <p>SealRun is a command-line tool for Linux. This diagram explains it — it isn’t a screenshot of an app, and there is no dashboard or graphical interface.</p>
         <p>Research preview: the v2 flow works and has been tested end to end, but it hasn’t had an independent human review yet. Testnet by default; real-money anchoring stays gated until that review.</p>
+      </div>
+    </section>
+
+    <!-- WIZARD SCREENSHOTS -->
+    <section aria-labelledby="shots-h">
+      <div class="sec-head">
+        <p class="sec-label">See it working</p>
+        <h2 id="shots-h">The setup wizard, step by step</h2>
+        <p>These screenshots are from a real run of the setup wizard on Linux — the same steps you would follow. No staging, no mockups.</p>
+      </div>
+      <div class="shots">
+        <figure class="shot">
+          <img src="images/wizard-progress-stages-1-3.png" alt="The SealRun setup wizard working through its 7 stages, with a checklist showing each stage" />
+          <figcaption>
+            <h3>1. Run the setup wizard</h3>
+            <p>Run <code>sealrun setup</code> and answer the prompts as they come.</p>
+            <p>The wizard checks your environment (Python, pip, SealRun itself), creates a demo keypair, and prepares the files to seal. The checklist on screen shows where you are in the 7 stages, so you always know what has happened and what is next.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="images/manual-signing-second-terminal.png" alt="Signing the manifest in a second terminal while the wizard waits" />
+          <figcaption>
+            <h3>2. Sign the manifest yourself</h3>
+            <p>The wizard stops at signing and shows you the exact command to run. Open a second terminal and run it:</p>
+            <p><code>sudo sealrun manifest-sign --manifest state/manifest.json --private-key keys/private.wif --output state/manifest.signed.json</code></p>
+            <p>Then answer yes in the wizard to continue. You sign the manifest yourself — the wizard never touches your private key — so only you can approve what is allowed to run.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="images/verification-stage-6.png" alt="The wizard verifying the manifest signature and artifact hashes" />
+          <figcaption>
+            <h3>3. The wizard verifies before anything runs</h3>
+            <p>This step is automatic once you confirm the signed manifest.</p>
+            <p>The wizard checks the manifest signature and the hash of every artifact against it. If anything was changed, swapped, or forged, it stops here — nothing launches.</p>
+          </figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="images/launch-receipt-full.png" alt="The launch receipt printed after the first verified launch" />
+          <figcaption>
+            <h3>4. The first verified launch, with a receipt</h3>
+            <p>Answer yes to run the first verified launch.</p>
+            <p>SealRun launches the AI only after verification, drops privileges so the work runs unprivileged, and prints a receipt showing what ran and what was checked.</p>
+          </figcaption>
+        </figure>
       </div>
     </section>
 

@@ -74,9 +74,11 @@ import hashlib
 import os
 import platform
 import re
+import shlex
 import signal
 import subprocess
 import sys
+import textwrap
 import threading
 import time
 import uuid
@@ -101,6 +103,7 @@ from .core import (
     JournalIdentity,
     VerificationError,
     VerifiedArtifact,
+    _load_verified_payload,
     _verify_audit_events,
     append_v2_event,
     assert_journal_writer_isolation,
@@ -1302,6 +1305,112 @@ def _reraise_signal(signum: int) -> NoReturn:
     os._exit(128 + signum)
 
 
+#: Width of the launch receipt box content (terminal visual #2). The box
+#: is plain ASCII so it survives copy-paste, screen readers, and piping:
+#: border ``+`` + 64 ``-`` + ``+``; content lines ``| `` + text padded to
+#: 62 columns + `` |``. Every printed line is exactly 66 characters.
+_RECEIPT_WIDTH = 62
+_RECEIPT_BORDER = "+" + "-" * (_RECEIPT_WIDTH + 2) + "+"
+
+#: Footer wording for the launch receipt (approved with the design): what
+#: the receipt does and does not prove. It never claims an anchor.
+_RECEIPT_FOOTER = (
+    "This receipt shows the launch was verified and ran. It does not prove "
+    "the run was anchored, or that the artifacts are safe -- only that "
+    "these bytes matched this signed manifest."
+)
+
+
+def _receipt_line(text: str) -> str:
+    """Render one receipt content line, padded to the box width."""
+    return f"| {text:<{_RECEIPT_WIDTH}} |"
+
+
+def _print_launch_receipt(
+    *,
+    mode: str,
+    envelope: dict,
+    public_key: bytes,
+    argv: Sequence[str],
+    executable_binding: str,
+    seal: bool,
+    uid: int | None,
+    gid: int | None,
+    run_id: str | None,
+    artifact_count: int,
+    returncode: int,
+    elapsed: float,
+    journal: Path | None,
+) -> None:
+    """Print the launch receipt box (terminal visual #2), once.
+
+    Display-only: every value comes from the already-verified launch, so
+    nothing here seals, signs, verifies, or journals anything. Callers
+    must treat this as best-effort (see :func:`launch`): a failure here
+    must never change the launch outcome. Hashes and IDs are truncated
+    for readability; the full values stay in the journal and manifest.
+    """
+    payload = _load_verified_payload(envelope, public_key)
+    fingerprint = manifest_hash(envelope)
+    run_uid = uid if uid is not None else os.getuid()
+    run_gid = gid if gid is not None else os.getgid()
+    if mode == "v2":
+        assert journal is not None
+        events, _fragment = read_journal_prefix(journal)
+        if events:
+            head = str(events[-1]["event_hash"])[:12] + "..."
+            journal_line = f"Journal: {len(events)} events, head {head} (v2)"
+        else:
+            journal_line = "Journal: 0 events (v2)"
+        binding = executable_binding
+    else:
+        journal_line = "Journal: none -- v1 writes no journal record"
+        binding = "record-only (v1)"
+
+    lines = [
+        _RECEIPT_BORDER,
+        _receipt_line("SealRun launch receipt"),
+        _RECEIPT_BORDER,
+        _receipt_line(
+            f"Verified: {artifact_count} artifact(s) against the signed manifest"
+        ),
+        _receipt_line(f"  Manifest: {payload['release_id']} (seq {payload['release_seq']})"),
+        _receipt_line(f"  Fingerprint: {fingerprint[:12]}..."),
+    ]
+    if mode == "v2" and run_id is not None:
+        lines.append(_receipt_line(f"  Run: {run_id[:8]}..."))
+    command_text = shlex.join(argv)
+    label = "Command: "
+    wrapped = textwrap.wrap(command_text, width=_RECEIPT_WIDTH - len(label))
+    if not wrapped:
+        lines.append(_receipt_line(label.rstrip()))
+    else:
+        lines.append(_receipt_line(label + wrapped[0]))
+        lines.extend(
+            _receipt_line(" " * len(label) + part) for part in wrapped[1:]
+        )
+    lines.extend(
+        [
+            _receipt_line(f"  Binding: {binding}"),
+            _receipt_line(f"  Sealed: {'yes' if seal else 'no'}"),
+            _receipt_line(f"  Run as: uid {run_uid} (gid {run_gid})"),
+            _receipt_line(f"Exit status: {returncode}"),
+            _receipt_line(f"Duration: {elapsed:.2f}s"),
+            _receipt_line(
+                "Finished: " + time.strftime("%Y-%m-%d %H:%M:%S %Z")
+            ),
+            _receipt_line(journal_line),
+            _receipt_line("Anchor: not anchored; anchoring is a separate step"),
+            _RECEIPT_BORDER,
+        ]
+    )
+    for footer_line in textwrap.wrap(_RECEIPT_FOOTER, width=_RECEIPT_WIDTH):
+        lines.append(_receipt_line(footer_line))
+    lines.append(_RECEIPT_BORDER)
+    for line in lines:
+        print(line, flush=True)
+
+
 def launch(
     root: Path,
     envelope: dict,
@@ -1469,6 +1578,8 @@ def launch(
             cache_key=cache_key,
         )
 
+    start = time.monotonic()
+    artifact_count = 0
     reraise_signal = 0
     with verified_artifacts(
         root, envelope, public_key, effective_min_release_seq
@@ -1496,6 +1607,7 @@ def launch(
                         "fd": fd,
                     }
                 )
+            artifact_count = len(channel_records)
             child_env = build_child_environment(envelope, channels, env)
             pass_fds = tuple(fd for _, fd in channels)
             if mode == "v2":
@@ -1603,4 +1715,22 @@ def launch(
     if reraise_signal:
         # Only now — terminal event durable, launcher resources released.
         _reraise_signal(reraise_signal)
+    try:
+        _print_launch_receipt(
+            mode=mode,
+            envelope=envelope,
+            public_key=public_key,
+            argv=argv,
+            executable_binding=executable_binding,
+            seal=seal,
+            uid=uid,
+            gid=gid,
+            run_id=run_id,
+            artifact_count=artifact_count,
+            returncode=returncode,
+            elapsed=time.monotonic() - start,
+            journal=journal,
+        )
+    except Exception as exc:  # best-effort: display must never change the outcome
+        print(f"NOTE: launch receipt unavailable: {exc}", file=sys.stderr)
     return returncode

@@ -8,6 +8,7 @@ from sealrun.bsv import PrivKey
 from sealrun.core import (
     VerificationError,
     append_audit_event,
+    canonical_json_bytes,
     create_manifest,
     generate_keypair,
     sha256_file,
@@ -357,3 +358,112 @@ def test_generate_keypair_force_rejects_symlink_output_without_overwriting_targe
         generate_keypair(private_path, public_path, force=True)
 
     assert target.read_bytes() == original
+
+
+# ---------------------------------------------------------------------------
+# Frozen verifier error messages (the chain view parses "at sequence N"
+# out of these, so their formats are pinned here)
+# ---------------------------------------------------------------------------
+
+def _handcrafted_event(seq, event_type, detail, previous_hash):
+    """Build one journal event with a correct stored hash, by hand."""
+    event = {
+        "seq": seq,
+        "event_type": event_type,
+        "detail": detail,
+        "previous_hash": previous_hash,
+    }
+    event["event_hash"] = hashlib.sha256(
+        canonical_json_bytes(event)
+    ).hexdigest()
+    return event
+
+
+def _write_journal(journal, events):
+    journal.write_text(
+        "".join(
+            json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n"
+            for event in events
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_verifier_error_messages_are_frozen(tmp_path):
+    """Each verifier failure names its sequence in a fixed format."""
+    journal = tmp_path / "audit.jsonl"
+
+    # Hash mismatch: edited bytes, stored hash no longer matches.
+    first = append_audit_event(journal, "test", "one")
+    append_audit_event(journal, "test", "two")
+    events = [json.loads(line) for line in journal.read_text().splitlines()]
+    events[1]["detail"] = "tampered"
+    _write_journal(journal, events)
+    with pytest.raises(
+        VerificationError, match="audit event hash mismatch at sequence 2"
+    ):
+        verify_audit_journal(journal)
+
+    # Chain broken: an event deleted, so the next event's previous_hash
+    # points at an event that is no longer above it. The sequence named
+    # is the chain position (2), not the deleted event's stored seq.
+    journal2 = tmp_path / "audit2.jsonl"
+    append_audit_event(journal2, "test", "one")
+    append_audit_event(journal2, "test", "two")
+    append_audit_event(journal2, "test", "three")
+    lines = journal2.read_text().splitlines()
+    journal2.write_text(lines[0] + "\n" + lines[2] + "\n", encoding="utf-8")
+    with pytest.raises(
+        VerificationError, match="audit chain broken at sequence 2"
+    ):
+        verify_audit_journal(journal2)
+
+    # Sequence mismatch: an event renumbered (hash recomputed so the hash
+    # check passes and the sequence check is what fails).
+    journal3 = tmp_path / "audit3.jsonl"
+    events = [
+        _handcrafted_event(1, "test", "one", "0" * 64),
+    ]
+    events.append(
+        _handcrafted_event(5, "test", "two", events[0]["event_hash"])
+    )
+    _write_journal(journal3, events)
+    with pytest.raises(
+        VerificationError, match="audit sequence mismatch at sequence 2"
+    ):
+        verify_audit_journal(journal3)
+
+    # Unknown v2 event type.
+    journal4 = tmp_path / "audit4.jsonl"
+    events = [
+        _handcrafted_event(1, "v2_bogus", "{}", "0" * 64),
+    ]
+    _write_journal(journal4, events)
+    with pytest.raises(
+        VerificationError, match="unknown v2 event type at sequence 1"
+    ):
+        verify_audit_journal(journal4)
+
+    # Invalid v2 event detail: not JSON at all.
+    journal5 = tmp_path / "audit5.jsonl"
+    events = [
+        _handcrafted_event(1, "v2_launch", "not json", "0" * 64),
+    ]
+    _write_journal(journal5, events)
+    with pytest.raises(
+        VerificationError, match="invalid v2 event detail at sequence 1"
+    ):
+        verify_audit_journal(journal5)
+
+    # Malformed audit event: a dict with no event_hash at all (a
+    # non-object JSON line is rejected earlier, by the JSONL parser).
+    journal6 = tmp_path / "audit6.jsonl"
+    event = {
+        "seq": 1,
+        "event_type": "test",
+        "detail": "no hash",
+        "previous_hash": "0" * 64,
+    }
+    _write_journal(journal6, [event])
+    with pytest.raises(VerificationError, match="malformed audit event"):
+        verify_audit_journal(journal6)

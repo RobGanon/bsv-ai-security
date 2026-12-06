@@ -40,6 +40,7 @@ from sealrun.core import (
     load_private_key,
     pin_journal_identity,
     read_journal_prefix,
+    record_manifest_acceptance,
     sign_manifest,
     verify_audit_journal,
     verify_audit_journal_report,
@@ -713,3 +714,343 @@ def test_practical_operating_limit_is_stated():
     text = docs.read_text(encoding="utf-8")
     assert "100,000" in text
     assert "1.25" in text and "113" in text
+
+
+# --------------------------------------------------------------------------
+# journal chain view (terminal visual #3): audit-verify --show-chain
+# --------------------------------------------------------------------------
+
+_CHAIN_MANIFEST_HASH = "9f2c41ab" * 8
+_CHAIN_RUN_A = "3f9a1c2e-1111-4000-8000-000000000001"
+_CHAIN_RUN_B = "7b2e94aa-2222-4000-8000-000000000002"
+
+
+def _five_event_journal(journal: Path) -> Path:
+    """A 5-event v2 journal: acceptance, launch, finish, launch, finish."""
+    record_manifest_acceptance(
+        journal, 1, "local-dev-release", _CHAIN_MANIFEST_HASH
+    )
+    append_v2_event(
+        journal,
+        "v2_launch",
+        launch_detail(
+            run_id=_CHAIN_RUN_A,
+            executable="/bin/sh",
+            artifact_count=3,
+            manifest_hash=_CHAIN_MANIFEST_HASH,
+        ),
+    )
+    append_v2_event(
+        journal,
+        "v2_finish",
+        finish_detail(run_id=_CHAIN_RUN_A, exit_code=0, duration_ms=420),
+    )
+    append_v2_event(
+        journal,
+        "v2_launch",
+        launch_detail(
+            run_id=_CHAIN_RUN_B,
+            executable="/bin/sh",
+            artifact_count=3,
+            manifest_hash=_CHAIN_MANIFEST_HASH,
+        ),
+    )
+    append_v2_event(
+        journal,
+        "v2_finish",
+        finish_detail(run_id=_CHAIN_RUN_B, exit_code=3, duration_ms=180),
+    )
+    return journal
+
+
+def _long_journal(journal: Path, pairs: int = 6) -> Path:
+    """A journal with 1 + 2 * pairs events (acceptance + launch/finish)."""
+    record_manifest_acceptance(
+        journal, 1, "local-dev-release", _CHAIN_MANIFEST_HASH
+    )
+    for _ in range(pairs):
+        run_id = str(uuid.uuid4())
+        append_v2_event(
+            journal,
+            "v2_launch",
+            launch_detail(
+                run_id=run_id,
+                executable="/bin/sh",
+                artifact_count=1,
+                manifest_hash=_CHAIN_MANIFEST_HASH,
+            ),
+        )
+        append_v2_event(
+            journal,
+            "v2_finish",
+            finish_detail(run_id=run_id, exit_code=0, duration_ms=100),
+        )
+    return journal
+
+
+def _failed_detail(run_id=None, **overrides):
+    detail = {
+        "launch_mode": "v2",
+        "run_id": run_id or str(uuid.uuid4()),
+        "stage": "launch",
+        "reason": "artifact missing",
+    }
+    detail.update(overrides)
+    return detail
+
+
+def _rewrite_journal(journal: Path, events) -> None:
+    journal.write_text(
+        "".join(
+            json.dumps(event, sort_keys=True, separators=(",", ":")) + "\n"
+            for event in events
+        ),
+        encoding="utf-8",
+    )
+
+
+def _read_journal_events(journal: Path) -> list[dict]:
+    return [json.loads(line) for line in journal.read_text().splitlines()]
+
+
+def test_audit_verify_default_output_has_no_chain_view(tmp_path, capsys):
+    journal = _five_event_journal(tmp_path / "audit.jsonl")
+    assert main(["audit-verify", "--journal", str(journal)]) == 0
+    output = capsys.readouterr().out
+    assert "AUDIT OK: 5 event(s)" in output
+    assert "SealRun journal chain" not in output
+    assert "[✓] seq 1" not in output
+
+    # --all without --show-chain is accepted and does nothing.
+    assert main(["audit-verify", "--journal", str(journal), "--all"]) == 0
+    assert capsys.readouterr().out == output
+
+
+def test_show_chain_output_starts_with_unchanged_summary(tmp_path, capsys):
+    journal = _five_event_journal(tmp_path / "audit.jsonl")
+    assert main(["audit-verify", "--journal", str(journal)]) == 0
+    default_output = capsys.readouterr().out
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 0
+    shown_output = capsys.readouterr().out
+    assert shown_output.startswith(default_output)
+    assert "SealRun journal chain" in shown_output
+
+
+def test_show_chain_renders_five_event_v2_chain_exactly(tmp_path, capsys):
+    journal = _five_event_journal(tmp_path / "audit.jsonl")
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 0
+    output = capsys.readouterr().out
+    events, _fragment = read_journal_prefix(journal)
+    head = events[-1]["event_hash"][:12] + "..."
+    manifest = _CHAIN_MANIFEST_HASH[:12] + "..."
+    view = output.split(f"SealRun journal chain — {journal}\n", 1)[1]
+    expected = (
+        f"Chain intact: 5 events, head {head}, each hash verified against the previous one.\n"
+        "(hashes truncated to 12 chars; full values are in the journal file)\n"
+        "\n"
+        f"[✓] seq 1 (genesis)  manifest_accepted  release local-dev-release (seq 1)  manifest {manifest}\n"
+        f"        hash {events[0]['event_hash'][:12]}...  prev 000000000000...\n"
+        "  |\n"
+        f"[✓] seq 2  v2_launch  run {_CHAIN_RUN_A[:8]}...  /bin/sh  3 artifact(s)  manifest {manifest}\n"
+        f"        hash {events[1]['event_hash'][:12]}...  prev {events[0]['event_hash'][:12]}...\n"
+        "  |\n"
+        f"[✓] seq 3  v2_finish  run {_CHAIN_RUN_A[:8]}...  exit 0  0.42s\n"
+        f"        hash {events[2]['event_hash'][:12]}...  prev {events[1]['event_hash'][:12]}...\n"
+        "  |\n"
+        f"[✓] seq 4  v2_launch  run {_CHAIN_RUN_B[:8]}...  /bin/sh  3 artifact(s)  manifest {manifest}\n"
+        f"        hash {events[3]['event_hash'][:12]}...  prev {events[2]['event_hash'][:12]}...\n"
+        "  |\n"
+        f"[✓] seq 5  v2_finish  run {_CHAIN_RUN_B[:8]}...  exit 3  0.18s\n"
+        f"        hash {events[4]['event_hash'][:12]}...  prev {events[3]['event_hash'][:12]}...\n"
+        "\n"
+        "Chain intact: 5 events verified. This shows the recorded events link\n"
+        "together with matching hashes. It does NOT prove the journal is\n"
+        "complete — an older internally-valid copy of this journal would also\n"
+        "verify — or that any event is anchored.\n"
+    )
+    assert view == expected
+
+
+def test_show_chain_draws_broken_chain_and_keeps_exit_1(tmp_path, capsys):
+    journal = _five_event_journal(tmp_path / "audit.jsonl")
+    events = _read_journal_events(journal)
+    events[1]["detail"] = events[1]["detail"].replace("/bin/sh", "/bin/xx")
+    _rewrite_journal(journal, events)
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 1
+    captured = capsys.readouterr()
+    assert "AUDIT OK" not in captured.out
+    assert (
+        "Chain BROKEN at seq 2: audit event hash mismatch at sequence 2."
+        in captured.out
+    )
+    assert "[✓] seq 1 (genesis)" in captured.out
+    assert "[✗] seq 2  v2_launch" in captured.out
+    assert "(stored hash does not match the recomputed hash)" in captured.out
+    assert "[?] seq 3  v2_finish" in captured.out
+    assert "[?] seq 5  v2_finish" in captured.out
+    assert "Chain BROKEN at seq 2. Events after seq 2 were not verified" in captured.out
+    assert "ERROR: audit event hash mismatch at sequence 2" in captured.err
+
+
+def test_show_chain_on_empty_and_missing_journal(tmp_path, capsys):
+    missing = tmp_path / "missing.jsonl"
+    assert main(["audit-verify", "--journal", str(missing), "--show-chain"]) == 0
+    output = capsys.readouterr().out
+    assert "AUDIT OK: 0 event(s)" in output
+    assert f"SealRun journal chain — {missing}" in output
+    assert "Journal is empty: no events recorded." in output
+    assert "Chain intact" not in output
+
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    assert main(["audit-verify", "--journal", str(empty), "--show-chain"]) == 0
+    assert "Journal is empty: no events recorded." in capsys.readouterr().out
+
+
+def test_show_chain_windows_long_journals(tmp_path, capsys):
+    journal = _long_journal(tmp_path / "audit.jsonl")  # 13 events
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 0
+    output = capsys.readouterr().out
+    for seq in (1, 2, 3, 4, 5, 9, 10, 11, 12, 13):
+        assert f"seq {seq} " in output
+    for seq in (6, 7, 8):
+        assert f"seq {seq} " not in output
+    assert "3 event(s) omitted — verified, not shown (use --all)" in output
+
+    assert (
+        main(["audit-verify", "--journal", str(journal), "--show-chain", "--all"])
+        == 0
+    )
+    output = capsys.readouterr().out
+    for seq in range(1, 14):
+        assert f"seq {seq} " in output
+    assert "omitted" not in output
+
+
+def test_show_chain_shows_ten_event_journal_whole(tmp_path, capsys):
+    # Ten events is the window boundary: everything shows, no omission line.
+    journal = _long_journal(tmp_path / "audit.jsonl", pairs=4)  # 9 events
+    append_audit_event(journal, "test", "tenth")
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 0
+    output = capsys.readouterr().out
+    assert "omitted" not in output
+    for seq in range(1, 11):
+        assert f"seq {seq} " in output
+
+
+def test_show_chain_never_windows_away_a_break(tmp_path, capsys):
+    journal = _long_journal(tmp_path / "audit.jsonl")  # 13 events
+    events = _read_journal_events(journal)
+    events[5]["detail"] = events[5]["detail"].replace("/bin/sh", "/bin/xx")
+    _rewrite_journal(journal, events)
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 1
+    output = capsys.readouterr().out
+    assert "Chain BROKEN at seq 6: audit event hash mismatch at sequence 6." in output
+    assert "[✓] seq 5  v2_finish" in output
+    assert "[✗] seq 6  v2_launch" in output
+    assert "[?] seq 7  v2_finish" in output
+    assert "1 event(s) omitted — not shown (use --all)" in output
+    assert "verified, not shown" not in output
+
+
+def test_show_chain_torn_tail(tmp_path, capsys):
+    journal = _five_event_journal(tmp_path / "audit.jsonl")
+    with journal.open("a", encoding="utf-8") as handle:
+        handle.write('{"seq": 6, "event_type": "v2_la')
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 0
+    output = capsys.readouterr().out
+    # The summary already reports the torn tail; the view does not repeat it.
+    assert output.count("TORN TAIL:") == 1
+    assert '{"seq": 6' not in output
+    assert "[✓] seq 5  v2_finish" in output
+
+
+def test_show_chain_summary_lines_for_signal_failed_and_legacy(tmp_path, capsys):
+    journal = tmp_path / "audit.jsonl"
+    run_signal = str(uuid.uuid4())
+    run_sigint = str(uuid.uuid4())
+    run_failed = str(uuid.uuid4())
+    append_audit_event(journal, "note", "hello world")
+    append_v2_event(
+        journal,
+        "v2_launch",
+        launch_detail(
+            run_id=run_signal,
+            executable="/bin/sh",
+            artifact_count=1,
+            manifest_hash=_CHAIN_MANIFEST_HASH,
+        ),
+    )
+    append_v2_event(
+        journal,
+        "v2_finish",
+        finish_detail(run_id=run_signal, exit_code=-9, duration_ms=100),
+    )
+    append_v2_event(
+        journal,
+        "v2_launch",
+        launch_detail(
+            run_id=run_sigint,
+            executable="/bin/sh",
+            artifact_count=1,
+            manifest_hash=_CHAIN_MANIFEST_HASH,
+        ),
+    )
+    append_v2_event(
+        journal,
+        "v2_finish",
+        finish_detail(
+            run_id=run_sigint,
+            exit_code=0,
+            duration_ms=100,
+            launcher_signal=2,
+            escalated=True,
+        ),
+    )
+    append_v2_event(
+        journal,
+        "v2_launch_failed",
+        _failed_detail(run_id=run_failed, reason="x" * 70),
+    )
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 0
+    output = capsys.readouterr().out
+    assert "[✓] seq 1 (genesis)  note  hello world" in output
+    assert (
+        f"[✓] seq 3  v2_finish  run {run_signal[:8]}...  "
+        "terminated by signal 9  0.10s" in output
+    )
+    assert (
+        f"[✓] seq 5  v2_finish  run {run_sigint[:8]}...  "
+        "exit 0  0.10s  launcher got SIGINT  escalated" in output
+    )
+    assert (
+        f"[✓] seq 6  v2_launch_failed  run {run_failed[:8]}...  "
+        f"stage launch: {'x' * 60}..." in output
+    )
+
+
+def test_show_chain_locates_first_fault_not_later_tamper(tmp_path, capsys):
+    """A schema-invalid detail at seq 2 plus a tampered hash at seq 4:
+    the verifier raises on seq 2, so the view must mark seq 2, not seq 4."""
+    journal = _five_event_journal(tmp_path / "audit.jsonl")
+    events = _read_journal_events(journal)
+    # Break seq 2's schema (drop "seal") and re-sign its hash so the
+    # hash/prev/seq checks pass and the schema check is what fails.
+    detail2 = json.loads(events[1]["detail"])
+    del detail2["seal"]
+    events[1]["detail"] = json.dumps(detail2, sort_keys=True, separators=(",", ":"))
+    body2 = {k: v for k, v in events[1].items() if k != "event_hash"}
+    events[1]["event_hash"] = hashlib.sha256(
+        canonical_json_bytes(body2)
+    ).hexdigest()
+    # Tamper seq 4's detail without re-signing: a second, later fault.
+    events[3]["detail"] = events[3]["detail"].replace("/bin/sh", "/bin/xx")
+    _rewrite_journal(journal, events)
+    assert main(["audit-verify", "--journal", str(journal), "--show-chain"]) == 1
+    captured = capsys.readouterr()
+    assert "Chain BROKEN at seq 2" in captured.out
+    assert "[✗] seq 2  v2_launch" in captured.out
+    assert "(event detail does not satisfy the v2 schema)" in captured.out
+    assert "[?] seq 3  v2_finish" in captured.out
+    assert "[?] seq 4  v2_launch" in captured.out
+    assert "ERROR:" in captured.err

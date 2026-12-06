@@ -58,19 +58,30 @@ from .publisher import (
 from .core import (
     VerificationError,
     _no_duplicate_object,
+    _run_event_detail,
+    _validate_v2_event_detail,
+    _verify_audit_events,
     append_audit_event,
     assert_journal_writer_isolation,
+    canonical_json_bytes,
     create_manifest,
     generate_keypair,
+    HEX_64,
     load_private_key,
     load_public_key,
     manifest_hash,
     MANIFEST_ACCEPTED_EVENT_TYPE,
+    read_journal_prefix,
     record_manifest_acceptance,
     sign_manifest,
     verify_audit_journal,
     verify_audit_journal_report,
     verify_manifest,
+    V2_EVENT_TYPES,
+    V2_EVENT_TYPE_PREFIX,
+    V2_FINISH_EVENT_TYPE,
+    V2_LAUNCH_EVENT_TYPE,
+    V2_LAUNCH_FAILED_EVENT_TYPE,
 )
 from .checkpoint_seq import validate_checkpoint_seq
 from .launcher import (
@@ -1325,6 +1336,346 @@ def _setup(
         _setup_self_check_report(report)
 
 
+# ---------------------------------------------------------------------------
+# Journal chain view (terminal visual #3)
+# ---------------------------------------------------------------------------
+# Display only: prints the hash chain `audit-verify` just verified, one
+# event per two lines, so a reader can see each link instead of taking
+# "AUDIT OK" on trust. It never changes what is sealed, signed, verified,
+# or journaled, and it never re-validates acceptance bindings or classifies
+# run states. The authoritative pass/fail always comes from
+# `_verify_audit_events` in core.py; the helper below only locates the
+# break for display when that check has already failed, checking the same
+# facts in the verifier's own per-event order and reusing core's v2 detail
+# validator, so the view can never disagree with `audit-verify` about
+# whether the chain is intact.
+
+_CHAIN_VIEW_WINDOW = 5  # events shown at each end of a long journal
+
+
+def _one_line(value: str) -> str:
+    """Collapse a display string to one line (newlines become spaces)."""
+    return value.replace("\r", " ").replace("\n", " ")
+
+
+def _trunc_display(value: str, limit: int) -> str:
+    """Truncate a display string, marking the cut with ``...``."""
+    return value if len(value) <= limit else value[:limit] + "..."
+
+
+def _trunc_hash(value) -> str:
+    """Truncate a hash for display: first 12 hex chars + ``...``."""
+    if not isinstance(value, str):
+        return "?"
+    return _trunc_display(value, 12)
+
+
+def _chain_event_summary(event: dict) -> str:
+    """Return one event's summary line (the part after ``[✓] seq N``)."""
+    event_type = event.get("event_type")
+    if not isinstance(event_type, str):
+        return "?"
+    if event_type == MANIFEST_ACCEPTED_EVENT_TYPE:
+        try:
+            detail = json.loads(
+                event.get("detail") or "",
+                object_pairs_hook=_no_duplicate_object,
+            )
+        except ValueError:
+            return "manifest_accepted"
+        if not isinstance(detail, dict):
+            return "manifest_accepted"
+        return (
+            "manifest_accepted  release "
+            f"{detail.get('release_id', '?')} "
+            f"(seq {detail.get('release_seq', '?')})  "
+            f"manifest {_trunc_hash(detail.get('manifest_hash'))}"
+        )
+    if event_type in V2_EVENT_TYPES:
+        try:
+            detail = _run_event_detail(event)
+        except VerificationError:
+            # The detail does not parse: show the type, never a guess.
+            return event_type
+        run = _trunc_display(str(detail.get("run_id", "?")), 8)
+        if event_type == V2_LAUNCH_EVENT_TYPE:
+            executable = detail.get("executable", "?")
+            if not isinstance(executable, str):
+                executable = "?"
+            count = detail.get("artifact_count", "?")
+            return (
+                f"v2_launch  run {run}  "
+                f"{_trunc_display(_one_line(executable), 40)}  "
+                f"{count} artifact(s)  "
+                f"manifest {_trunc_hash(detail.get('manifest_hash'))}"
+            )
+        if event_type == V2_FINISH_EVENT_TYPE:
+            parts = [f"v2_finish  run {run}"]
+            exit_code = detail.get("exit_code")
+            if isinstance(exit_code, int) and not isinstance(exit_code, bool):
+                if exit_code < 0:
+                    parts.append(f"terminated by signal {-exit_code}")
+                else:
+                    parts.append(f"exit {exit_code}")
+            else:
+                parts.append("exit ?")
+            duration_ms = detail.get("duration_ms")
+            if isinstance(duration_ms, int) and not isinstance(duration_ms, bool):
+                parts.append(f"{duration_ms / 1000:.2f}s")
+            signal = detail.get("launcher_signal")
+            if signal == 1:
+                parts.append("launcher got SIGHUP")
+            elif signal == 2:
+                parts.append("launcher got SIGINT")
+            elif signal == 15:
+                parts.append("launcher got SIGTERM")
+            elif signal:
+                parts.append(f"launcher got signal {signal}")
+            if detail.get("escalated"):
+                parts.append("escalated")
+            return "  ".join(parts)
+        if event_type == V2_LAUNCH_FAILED_EVENT_TYPE:
+            stage = detail.get("stage", "?")
+            reason = detail.get("reason", "")
+            text = f"v2_launch_failed  run {run}  stage {stage}"
+            if isinstance(reason, str) and reason:
+                text += f": {_trunc_display(_one_line(reason), 60)}"
+            return text
+        return event_type
+    # Legacy free-form event: show the detail as recorded, never interpreted.
+    detail = event.get("detail")
+    text = detail if isinstance(detail, str) else "?"
+    return f"{event_type}  {_trunc_display(_one_line(text), 60)}"
+
+
+def _sequence_in_message(message: str) -> int | None:
+    """Extract the sequence from a verifier error like ``... at sequence N``."""
+    marker = "at sequence "
+    at = message.rfind(marker)
+    if at < 0:
+        return None
+    digits = ""
+    for char in message[at + len(marker):]:
+        if char.isdigit():
+            digits += char
+        else:
+            break
+    return int(digits) if digits else None
+
+
+def _gloss_for_message(message: str) -> str:
+    """Plain-language gloss for a verifier failure, shown on the break line."""
+    if message.startswith("audit event hash mismatch"):
+        return "(stored hash does not match the recomputed hash)"
+    if message.startswith("audit chain broken"):
+        return "(previous hash does not match the hash of the event above it)"
+    if message.startswith("audit sequence mismatch"):
+        return "(sequence number is not the expected sequence)"
+    if message.startswith("unknown v2 event type"):
+        return "(unknown v2 event type)"
+    if message.startswith(("malformed v2 event detail", "invalid v2 event detail")):
+        return "(event detail is invalid)"
+    if message.startswith("malformed audit event"):
+        return "(event is malformed)"
+    return "(event does not verify)"
+
+
+def _locate_chain_break(events, message):
+    """Locate the first event where the chain breaks, for display only.
+
+    Returns ``(index, gloss)`` or ``None``. The walk checks the same facts
+    the verifier checks, in the verifier's own per-event order (stored
+    hash, previous hash, sequence, then the v2 type/detail checks, reusing
+    core's own detail validator), so a journal with two independent faults
+    is still located at the first one the verifier would raise on. The
+    verifier's error message is only a fallback: if the walk somehow finds
+    nothing, the sequence named in the message is used instead.
+    """
+    previous = "0" * 64
+    expected_seq = 1
+    for index, event in enumerate(events):
+        if not isinstance(event, dict) or "event_hash" not in event:
+            return index, "(event is malformed)"
+        event_hash = event["event_hash"]
+        if not isinstance(event_hash, str) or not HEX_64.fullmatch(event_hash):
+            return index, "(event hash is malformed)"
+        body = {k: v for k, v in event.items() if k != "event_hash"}
+        try:
+            actual = hashlib.sha256(canonical_json_bytes(body)).hexdigest()
+        except (TypeError, ValueError):
+            return index, "(event is malformed)"
+        if actual != event_hash.lower():
+            return index, "(stored hash does not match the recomputed hash)"
+        prev = event.get("previous_hash")
+        if (
+            not isinstance(prev, str)
+            or not HEX_64.fullmatch(prev)
+            or prev.lower() != previous
+        ):
+            return index, "(previous hash does not match the hash of the event above it)"
+        seq = event.get("seq")
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq != expected_seq:
+            return index, (
+                "(recorded seq "
+                f"{seq if isinstance(seq, int) and not isinstance(seq, bool) else '?'} "
+                f"is not the expected sequence {expected_seq})"
+            )
+        event_type = event.get("event_type")
+        if isinstance(event_type, str) and event_type.startswith(V2_EVENT_TYPE_PREFIX):
+            if event_type not in V2_EVENT_TYPES:
+                return index, "(unknown v2 event type)"
+            try:
+                detail = _run_event_detail(event)
+            except VerificationError:
+                return index, "(event detail is invalid)"
+            try:
+                _validate_v2_event_detail(event_type, detail)
+            except VerificationError:
+                return index, "(event detail does not satisfy the v2 schema)"
+        previous = event_hash.lower()
+        expected_seq += 1
+    seq = _sequence_in_message(message)
+    if seq is not None and 1 <= seq <= len(events):
+        return seq - 1, _gloss_for_message(message)
+    return None
+
+
+def _chain_display_indices(count, show_all, break_index):
+    """Indices to display: all of a short journal, else first/last 5.
+
+    A broken chain is never windowed away: if the break falls inside the
+    omitted middle, the window expands to include the breaking event plus
+    the verified event before it and the ``[?]`` event after it.
+    """
+    if count <= 2 * _CHAIN_VIEW_WINDOW or show_all:
+        return list(range(count))
+    shown = set(range(_CHAIN_VIEW_WINDOW))
+    shown.update(range(count - _CHAIN_VIEW_WINDOW, count))
+    if break_index is not None and _CHAIN_VIEW_WINDOW <= break_index < count - _CHAIN_VIEW_WINDOW:
+        for offset in (-1, 0, 1):
+            index = break_index + offset
+            if 0 <= index < count:
+                shown.add(index)
+    return sorted(shown)
+
+
+def _print_chain_event(event, index, break_index, break_gloss):
+    """Print one event: a summary line plus its ``hash``/``prev`` line."""
+    if break_index is None or index < break_index:
+        mark = "✓"
+    elif index == break_index:
+        mark = "✗"
+    else:
+        mark = "?"
+    # The sequence shown is the chain position (index + 1): it is what the
+    # verifier means by "at sequence N", and it always agrees with the
+    # "Chain BROKEN at seq N" header. A recorded seq that disagrees is
+    # itself the break, and its value is in the break gloss, not the number.
+    seq = index + 1
+    genesis = " (genesis)" if index == 0 else ""
+    summary = _chain_event_summary(event) if isinstance(event, dict) else "?"
+    print(f"[{mark}] seq {seq}{genesis}  {summary}", flush=True)
+    event_hash = event.get("event_hash") if isinstance(event, dict) else None
+    prev_hash = event.get("previous_hash") if isinstance(event, dict) else None
+    hash_line = f"        hash {_trunc_hash(event_hash)}  prev {_trunc_hash(prev_hash)}"
+    if index == break_index and break_gloss:
+        hash_line += f"  {break_gloss}"
+    print(hash_line, flush=True)
+
+
+def _print_journal_chain(journal, *, show_all=False, summary_printed=False):
+    """Print the per-event hash chain view for ``audit-verify --show-chain``.
+
+    The helper re-reads the journal prefix and verifies it itself, so the
+    view shows exactly the prefix it verified. On a broken chain it draws
+    the break; the caller re-raises the verification error afterwards, so
+    the ``ERROR:`` line and exit 1 stand.
+    """
+    events, fragment = read_journal_prefix(journal)
+    error_message = None
+    break_index = None
+    break_gloss = None
+    if events:
+        try:
+            _verify_audit_events(events)
+        except VerificationError as exc:
+            error_message = str(exc)
+            located = _locate_chain_break(events, error_message)
+            if located is not None:
+                break_index, break_gloss = located
+    count = len(events)
+    print(f"SealRun journal chain — {journal}", flush=True)
+    if not events:
+        print("Journal is empty: no events recorded.", flush=True)
+        sys.stdout.flush()
+        return
+    head = _trunc_hash(events[-1].get("event_hash"))
+    plural = "s" if count != 1 else ""
+    if break_index is None:
+        print(
+            f"Chain intact: {count} event{plural}, head {head}, "
+            "each hash verified against the previous one.",
+            flush=True,
+        )
+        print(
+            "(hashes truncated to 12 chars; full values are in the journal file)",
+            flush=True,
+        )
+    else:
+        break_seq = break_index + 1
+        print(f"Chain BROKEN at seq {break_seq}: {error_message}.", flush=True)
+    print(flush=True)
+    shown = _chain_display_indices(count, show_all, break_index)
+    previous_shown = None
+    for index in shown:
+        if previous_shown is not None and index > previous_shown + 1:
+            omitted = index - previous_shown - 1
+            print("  |", flush=True)
+            if break_index is None:
+                print(
+                    f"  ...  {omitted} event(s) omitted — verified, "
+                    "not shown (use --all)",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"  ...  {omitted} event(s) omitted — not shown (use --all)",
+                    flush=True,
+                )
+            print("  |", flush=True)
+        elif previous_shown is not None:
+            print("  |", flush=True)
+        _print_chain_event(events[index], index, break_index, break_gloss)
+        previous_shown = index
+    if fragment and not summary_printed:
+        print(
+            "TORN TAIL: "
+            f"{len(fragment)} byte(s) after the last complete "
+            "event (reported, not repaired)",
+            flush=True,
+        )
+    print(flush=True)
+    if break_index is None:
+        print(
+            f"Chain intact: {count} event{plural} verified. "
+            "This shows the recorded events link\n"
+            "together with matching hashes. It does NOT prove the journal is\n"
+            "complete — an older internally-valid copy of this journal would also\n"
+            "verify — or that any event is anchored.",
+            flush=True,
+        )
+    else:
+        break_seq = break_index + 1
+        print(
+            f"Chain BROKEN at seq {break_seq}. Events after seq {break_seq} "
+            "were not verified — a\n"
+            "broken link says nothing about what follows it. The journal file\n"
+            "was not changed by this command.",
+            flush=True,
+        )
+    sys.stdout.flush()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="sealrun", description="Local AI artifact trust core")
     parser.add_argument("--version", action="version", version=f"sealrun {_SEALRUN_VERSION}")
@@ -1413,6 +1764,11 @@ def main(argv=None):
 
     p = sub.add_parser("audit-verify", help="verify the local audit hash chain")
     p.add_argument("--journal", required=True, type=Path)
+    p.add_argument("--show-chain", action="store_true",
+                   help="also print the per-event hash chain view after the summary")
+    p.add_argument("--all", action="store_true",
+                   help="with --show-chain, show every event instead of the "
+                        "first-5/last-5 window; without --show-chain it does nothing")
 
     p = sub.add_parser(
         "audit-manifest-accepted",
@@ -1735,7 +2091,25 @@ def main(argv=None):
             event = append_audit_event(args.journal, args.event_type, args.detail)
             print(f"Audit event appended: seq={event['seq']} hash={event['event_hash']}")
         elif args.command == "audit-verify":
-            report = verify_audit_journal_report(args.journal)
+            try:
+                report = verify_audit_journal_report(args.journal)
+            except VerificationError:
+                if args.show_chain:
+                    # The view is a diagnostic for the failure: draw the
+                    # break, then re-raise so the ERROR line and exit 1
+                    # stand. A failure to draw the view must not mask the
+                    # verification error itself.
+                    try:
+                        _print_journal_chain(
+                            args.journal, show_all=args.all,
+                            summary_printed=False,
+                        )
+                    except Exception as exc:
+                        print(
+                            f"NOTE: journal chain view unavailable: {exc}",
+                            file=sys.stderr,
+                        )
+                raise
             print(f"AUDIT OK: {report['events']} event(s)")
             if report["fragment_bytes"]:
                 print(
@@ -1756,6 +2130,10 @@ def main(argv=None):
                         f"({entry['reason']}; the map is not reconstructable "
                         "from the committed hash)"
                     )
+            if args.show_chain:
+                _print_journal_chain(
+                    args.journal, show_all=args.all, summary_printed=True
+                )
         elif args.command == "audit-manifest-accepted":
             # An acceptance is bound to exactly one signed manifest, and
             # that binding is checked HERE, at record time. An acceptance

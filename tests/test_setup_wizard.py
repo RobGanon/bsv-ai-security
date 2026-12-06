@@ -976,6 +976,21 @@ def test_setup_stage7_real_v2_launch_reads_verified_artifact_descriptors(
     monkeypatch.chdir(tmp_path)
     uid, gid = os.getuid(), os.getgid()
     monkeypatch.setattr(cli, "_setup_caller_identity", lambda: (uid, gid))
+    # Unprivileged wizard elevates Stage 7 via sudo; run the launch
+    # in-process here so the real v2 launch itself is what gets tested.
+    def run_elevated_in_process(
+        verified_manifest, *, root, public_key_path, child_uid, child_gid, report=None
+    ):
+        return cli._setup_after_verification(
+            verified_manifest,
+            root=root,
+            public_key_path=public_key_path,
+            child_uid=child_uid,
+            child_gid=child_gid,
+            report=report,
+        )
+
+    monkeypatch.setattr(cli, "_setup_elevated_launch", run_elevated_in_process)
     monkeypatch.setattr(
         launcher_module, "assert_journal_writer_isolation", lambda *args, **kwargs: None
     )
@@ -1025,21 +1040,156 @@ def test_setup_stage7_real_v2_launch_reads_verified_artifact_descriptors(
     ]
 
 
-def test_setup_stage7_refuses_to_start_without_privilege(tmp_path, monkeypatch, capsys):
-    _set_environment(monkeypatch)
+def test_setup_stage7_refuses_when_child_identity_is_unavailable(
+    tmp_path, monkeypatch, capsys
+):
+    """Stages 1-6 run unprivileged; Stage 7 refuses without a child identity."""
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 0)
 
     def refuse_unprivileged_setup():
         raise cli.VerificationError("Stage 7 requires a privileged launcher")
 
     monkeypatch.setattr(cli, "_setup_caller_identity", refuse_unprivileged_setup)
 
-    assert cli.main(
-        _setup_args(tmp_path / "private.wif", tmp_path / "public.pub")
-    ) == 1
-    assert "Stage 7 requires a privileged launcher" in capsys.readouterr().err
-    assert not (tmp_path / "private.wif").exists()
-    assert not (tmp_path / "public.pub").exists()
-    assert not (tmp_path / "state" / "manifest.json").exists()
+    result, private_path, public_path = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert "Stage 7 requires a privileged launcher" in output.err
+    # Stages 1-6 ran before the Stage 7 refusal: keys and manifests exist.
+    assert private_path.exists()
+    assert public_path.exists()
+    assert (tmp_path / "state" / "manifest.json").exists()
+    assert (tmp_path / "state" / "manifest.signed.json").exists()
+    assert "Stage 7 complete" not in output.out
+
+
+def test_setup_stage7_elevates_only_the_launch_when_unprivileged(
+    tmp_path, monkeypatch, capsys
+):
+    """Stages 1-6 run as the user; only Stage 7 goes through sudo."""
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(cli.os, "getuid", lambda: 1000)
+    monkeypatch.setattr(cli.os, "getgid", lambda: 1000)
+    captured = {}
+
+    def fake_elevated(argv):
+        captured["argv"] = argv
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(cli, "_run_privileged_setup_launch", fake_elevated)
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+
+    output = capsys.readouterr()
+    assert result == 0
+    assert captured["argv"][0] == "sudo"
+    assert "setup-launch" in captured["argv"]
+    assert captured["argv"][captured["argv"].index("--uid") + 1] == "1000"
+    assert captured["argv"][captured["argv"].index("--gid") + 1] == "1000"
+    assert "Stage 7 needs privilege for the launch only" in output.out
+    assert "Stage 7 complete" in output.out
+
+
+def test_setup_stage7_elevated_launch_failure_stops_without_continue_anyway(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(cli.os, "getuid", lambda: 1000)
+    monkeypatch.setattr(cli.os, "getgid", lambda: 1000)
+
+    def fail_elevated(argv):
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(cli, "_run_privileged_setup_launch", fail_elevated)
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert "privileged Stage 7 launch failed" in output.err
+    assert "continue-anyway" in output.err
+    assert "Stage 7 complete" not in output.out
+    assert "Stage 7: FAILED" in output.out
+
+
+def test_setup_stage7_elevated_launch_decline_reports_not_run(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    monkeypatch.setattr(cli.os, "geteuid", lambda: 1000)
+    monkeypatch.setattr(cli.os, "getuid", lambda: 1000)
+    monkeypatch.setattr(cli.os, "getgid", lambda: 1000)
+
+    def decline_elevated(argv):
+        return SimpleNamespace(returncode=2)
+
+    monkeypatch.setattr(cli, "_run_privileged_setup_launch", decline_elevated)
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1"],
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert "first launch was not approved" in output.err
+    assert "Stage 7 complete" not in output.out
+    assert "Stage 7: NOT RUN — first launch was not approved" in output.out
+
+
+def test_setup_launch_subcommand_maps_exit_status(tmp_path, monkeypatch):
+    """setup-launch exit codes: 0 launched, 2 declined, 1 failed."""
+    manifest = tmp_path / "manifest.signed.json"
+    manifest.write_text("{}", encoding="utf-8")
+    args = SimpleNamespace(
+        manifest=manifest,
+        root=tmp_path,
+        public_key=tmp_path / "public.pub",
+        uid=1000,
+        gid=1000,
+    )
+
+    def fake_after_verification(
+        envelope, *, root, public_key_path, child_uid, child_gid, report=None
+    ):
+        if report is not None:
+            report["stage7"] = {
+                "status": fake_after_verification.status,
+                "detail": "test",
+            }
+        return fake_after_verification.result
+
+    monkeypatch.setattr(cli, "_setup_after_verification", fake_after_verification)
+
+    fake_after_verification.status = "launched"
+    fake_after_verification.result = 0
+    assert cli._setup_launch(args) == 0
+
+    fake_after_verification.status = "not run"
+    fake_after_verification.result = 1
+    assert cli._setup_launch(args) == 2
+
+    fake_after_verification.status = "failed"
+    fake_after_verification.result = 1
+    assert cli._setup_launch(args) == 1
 
 
 def test_setup_stage7_launch_failure_stops_without_continue_anyway(
@@ -1327,7 +1477,9 @@ def test_setup_progress_display_shows_checklist_and_one_tick_per_stage(
     assert output.out.count("SealRun setup — 7 stages") == 1
     for line in _PROGRESS_CHECKLIST_LINES:
         assert output.out.count(line) == 1
-    assert output.out.count("[✓] Preflight — running as sudo for ") == 1
+    # No upfront sudo preflight: Stages 1-6 run unprivileged, and only
+    # Stage 7 elevates (in-process here, since the test runs privileged).
+    assert "[✓] Preflight — running as sudo for " not in output.out
     assert output.out.count("[>] 1. Environment ...") == 1
     assert output.out.count("[✓] 1. Environment — Python 3.11.0, pip available, SealRun importable") == 1
     assert output.out.count("[>] 2. Keys ...") == 1

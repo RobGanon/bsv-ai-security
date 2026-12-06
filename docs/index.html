@@ -208,10 +208,10 @@
   /* How-it-works diagram (Seal → Launch → Verify → Anchor) */
   .hw-diagram svg{display:block; width:100%; height:auto}
   .hw-diagram svg text{font-family:inherit}
-  .hw-diagram-mobile{display:none}
+  .hw-diagram svg.hw-diagram-mobile{display:none}
   @media (max-width:640px){
-    .hw-diagram-desktop{display:none}
-    .hw-diagram-mobile{display:block}
+    .hw-diagram svg.hw-diagram-desktop{display:none}
+    .hw-diagram svg.hw-diagram-mobile{display:block}
   }
   .hw-benefit{font-size:21px; font-weight:800; text-align:center; margin:30px auto 10px; max-width:720px}
   .hw-benefit span{color:var(--teal)}

@@ -1082,6 +1082,104 @@ def _setup_self_check_report(report: dict) -> None:
     print(f"Journal: {path} — {journal['status']}")
 
 
+def _choose_existing_keys() -> str | None:
+    """Offer reuse / overwrite / stop when both key files already exist.
+
+    Returns "reuse", "overwrite", or None (stop). Mirrors the Stage 3
+    artifact-source prompt so the wizard asks the same way each time.
+    Reuse is only offered when both halves of the pair exist; a lone key
+    file cannot be reused as a pair, so that case keeps the overwrite
+    confirmation below.
+    """
+    print("1) Reuse the existing keypair and continue")
+    print("2) Overwrite and generate a new demo keypair")
+    print("q) Stop setup")
+    while True:
+        try:
+            choice = input("Choose [1/2/q]: ").strip().lower()
+        except EOFError:
+            return None
+        if choice in {"1", "reuse"}:
+            return "reuse"
+        if choice in {"2", "overwrite"}:
+            return "overwrite"
+        if choice in {"q", "quit"}:
+            return None
+        print("Choose 1, 2, or q.")
+
+
+def _manifest_matches_selection(manifest, root, artifacts) -> bool:
+    """True if an existing manifest is exactly what this run would create.
+
+    Re-derives the manifest from the current Stage 3 artifacts with the
+    existing manifest's release_id/release_seq and compares. Any
+    difference — different artifacts, changed file contents, a different
+    release — means the existing manifest is stale for this run and must
+    not be reused. Stage 6 would refuse it anyway, but catching it here
+    keeps a stale manifest from reaching the manual signing step.
+    """
+    if not isinstance(manifest, dict):
+        return False
+    release_id = manifest.get("release_id")
+    release_seq = manifest.get("release_seq")
+    if not isinstance(release_id, str) or not release_id:
+        return False
+    if not isinstance(release_seq, int) or isinstance(release_seq, bool):
+        return False
+    try:
+        relative_paths = [path.relative_to(root).as_posix() for path in artifacts]
+        derived = create_manifest(root, relative_paths, release_id, release_seq)
+    except (OSError, ValueError):
+        return False
+    return derived == manifest
+
+
+def _choose_existing_manifest(manifest_path, manifest, reusable) -> str | None:
+    """Offer reuse / regenerate / stop for an existing manifest.
+
+    Returns "reuse", "regenerate", or None (stop). Reuse is only offered
+    when the existing manifest matches the current run's artifacts; a
+    stale or invalid manifest can only be regenerated or left alone, so
+    a mismatched manifest never reaches the manual signing step.
+    """
+    if reusable:
+        print(
+            f"Existing manifest found: {manifest_path} "
+            f"(release_id={manifest['release_id']}, "
+            f"release_seq={manifest['release_seq']})"
+        )
+        print("1) Reuse the existing manifest and continue")
+        print("2) Regenerate it from the selected artifacts")
+        print("q) Stop setup")
+        prompt = "Choose [1/2/q]: "
+        valid = {"1": "reuse", "2": "regenerate"}
+        hint = "Choose 1, 2, or q."
+    else:
+        if not isinstance(manifest, dict):
+            reason = "it is not a valid manifest"
+        else:
+            reason = "it does not match the selected artifacts"
+        print(
+            f"Existing manifest found: {manifest_path}, but {reason}, "
+            "so it cannot be reused."
+        )
+        print("1) Regenerate it from the selected artifacts")
+        print("q) Stop setup")
+        prompt = "Choose [1/q]: "
+        valid = {"1": "regenerate"}
+        hint = "Choose 1 or q."
+    while True:
+        try:
+            choice = input(prompt).strip().lower()
+        except EOFError:
+            return None
+        if choice in valid:
+            return valid[choice]
+        if choice in {"q", "quit"}:
+            return None
+        print(hint)
+
+
 def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None) -> int:
     def stop(stage: str, detail: str, code: int = 1) -> int:
         report["stop"] = {"stage": stage, "detail": detail}
@@ -1198,6 +1296,7 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         path for path in (args.private_key, args.public_key) if os.path.lexists(path)
     ]
     force = False
+    reuse_keys = False
     if existing_paths:
         report["keys"]["status"] = "pre-existing"
         try:
@@ -1207,22 +1306,51 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         except OSError:
             pass
         print("Existing key file(s) found: " + ", ".join(str(path) for path in existing_paths))
-        if not _confirm_setup("Overwrite existing key file(s) and generate a new demo keypair? [y/N]: "):
+        if len(existing_paths) == 2:
+            # Both halves of the pair exist, so the keypair can be reused.
+            choice = _choose_existing_keys()
+            if choice is None:
+                print("Setup stopped: existing key files were not changed.", file=sys.stderr)
+                return stop("Stage 2 — keys", "existing key overwrite was declined")
+            if choice == "reuse":
+                reuse_keys = True
+            else:
+                force = True
+        elif not _confirm_setup("Overwrite existing key file(s) and generate a new demo keypair? [y/N]: "):
             print("Setup stopped: existing key files were not changed.", file=sys.stderr)
             return stop("Stage 2 — keys", "existing key overwrite was declined")
-        force = True
+        else:
+            force = True
 
-    try:
-        generate_keypair(args.private_key, args.public_key, force=force)
-        report["keys"]["status"] = "newly generated"
-        public_key = load_public_key(args.public_key)
-        private_key = load_private_key(args.private_key)
-        if private_key.pubkey_compressed() != public_key:
-            raise VerificationError("generated public and private keys do not match")
-        private_mode = stat.S_IMODE(args.private_key.stat().st_mode)
-    except (OSError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return stop("Stage 2 — keys", str(exc))
+    if reuse_keys:
+        try:
+            public_key = load_public_key(args.public_key)
+            private_key = load_private_key(args.private_key)
+            if private_key.pubkey_compressed() != public_key:
+                raise VerificationError("existing public and private keys do not match")
+            private_mode = stat.S_IMODE(args.private_key.stat().st_mode)
+        except (OSError, ValueError) as exc:
+            print(
+                f"ERROR: existing keypair could not be reused: {exc}",
+                file=sys.stderr,
+            )
+            return stop(
+                "Stage 2 — keys",
+                f"existing keypair could not be reused: {exc}",
+            )
+        report["keys"]["status"] = "reused"
+    else:
+        try:
+            generate_keypair(args.private_key, args.public_key, force=force)
+            report["keys"]["status"] = "newly generated"
+            public_key = load_public_key(args.public_key)
+            private_key = load_private_key(args.private_key)
+            if private_key.pubkey_compressed() != public_key:
+                raise VerificationError("generated public and private keys do not match")
+            private_mode = stat.S_IMODE(args.private_key.stat().st_mode)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return stop("Stage 2 — keys", str(exc))
     report["keys"].update(
         {
             "private_mode": private_mode,
@@ -1231,14 +1359,24 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         }
     )
 
-    print(
-        f"Demo keypair generated. Private key: {args.private_key} "
-        f"(mode {private_mode:04o})"
-    )
+    if reuse_keys:
+        print(
+            f"Reusing existing keypair. Private key: {args.private_key} "
+            f"(mode {private_mode:04o})"
+        )
+    else:
+        print(
+            f"Demo keypair generated. Private key: {args.private_key} "
+            f"(mode {private_mode:04o})"
+        )
     print(f"Public key: {public_key.hex()}")
     print("Key info: secp256k1; compressed 33-byte public key; testnet WIF encoding.")
     print(f"Public key SHA-256: {hashlib.sha256(public_key).hexdigest()}")
-    _setup_progress_done(2, "Keys", "demo keypair generated")
+    _setup_progress_done(
+        2,
+        "Keys",
+        "existing keypair reused" if reuse_keys else "demo keypair generated",
+    )
 
     report["current_stage"] = "Stage 3 — artifacts"
     _setup_progress_start(3, "Artifacts")
@@ -1290,39 +1428,83 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     _setup_progress_start(4, "Manifest")
     manifest_path = Path("state/manifest.json")
     report["manifest"]["path"] = manifest_path
-    if os.path.lexists(manifest_path):
-        print(
-            f"Setup stopped: manifest file already exists: {manifest_path}",
-            file=sys.stderr,
-        )
-        return stop("Stage 4 — manifest", f"manifest file already exists: {manifest_path}")
-
-    try:
-        release_id = input("Release ID [local-dev-release]: ").strip()
-        release_id = release_id or "local-dev-release"
-        report["manifest"]["release_id"] = release_id
-        release_seq_text = input("Release sequence (required integer): ").strip()
-    except EOFError:
-        print("Setup stopped: release details were not provided.", file=sys.stderr)
-        return stop("Stage 4 — manifest", "release details were not provided")
-    try:
-        release_seq = int(release_seq_text)
-        report["manifest"]["release_seq"] = release_seq
-    except ValueError:
-        print("ERROR: release sequence must be an integer.", file=sys.stderr)
-        return stop("Stage 4 — manifest", "release sequence must be an integer")
-
     try:
         root = Path(os.path.commonpath([os.fspath(path.parent) for path in artifacts]))
         relative_paths = [path.relative_to(root).as_posix() for path in artifacts]
-        manifest = create_manifest(root, relative_paths, release_id, release_seq)
-        manifest_json = _write_json_new(manifest_path, manifest)
     except (OSError, ValueError) as exc:
         print(f"ERROR: manifest creation failed: {exc}", file=sys.stderr)
         return stop("Stage 4 — manifest", f"manifest creation failed: {exc}")
-    report["manifest"]["created"] = True
 
-    print(f"Unsigned manifest written: {manifest_path}")
+    manifest = None
+    manifest_json = None
+    reuse_manifest = False
+    regenerate = False
+    if os.path.lexists(manifest_path):
+        existing_manifest = None
+        try:
+            existing_manifest = _read_json(manifest_path)
+        except (OSError, VerificationError):
+            existing_manifest = None
+        reusable = (
+            existing_manifest is not None
+            and _manifest_matches_selection(existing_manifest, root, artifacts)
+        )
+        choice = _choose_existing_manifest(
+            manifest_path, existing_manifest, reusable
+        )
+        if choice is None:
+            print(
+                f"Setup stopped: manifest file already exists: {manifest_path}; "
+                "not reused or regenerated.",
+                file=sys.stderr,
+            )
+            return stop(
+                "Stage 4 — manifest",
+                f"manifest file already exists: {manifest_path}",
+            )
+        if choice == "reuse":
+            reuse_manifest = True
+            manifest = existing_manifest
+            manifest_json = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+            report["manifest"]["release_id"] = manifest["release_id"]
+            report["manifest"]["release_seq"] = manifest["release_seq"]
+            report["manifest"]["created"] = False
+        else:
+            regenerate = True
+
+    if not reuse_manifest:
+        try:
+            release_id = input("Release ID [local-dev-release]: ").strip()
+            release_id = release_id or "local-dev-release"
+            report["manifest"]["release_id"] = release_id
+            release_seq_text = input("Release sequence (required integer): ").strip()
+        except EOFError:
+            print("Setup stopped: release details were not provided.", file=sys.stderr)
+            return stop("Stage 4 — manifest", "release details were not provided")
+        try:
+            release_seq = int(release_seq_text)
+            report["manifest"]["release_seq"] = release_seq
+        except ValueError:
+            print("ERROR: release sequence must be an integer.", file=sys.stderr)
+            return stop("Stage 4 — manifest", "release sequence must be an integer")
+
+        try:
+            manifest = create_manifest(root, relative_paths, release_id, release_seq)
+            if regenerate:
+                # The user explicitly chose regenerate, so replacing the
+                # old file is approved. Build the new manifest first so a
+                # creation failure leaves the old one intact.
+                manifest_path.unlink()
+            manifest_json = _write_json_new(manifest_path, manifest)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: manifest creation failed: {exc}", file=sys.stderr)
+            return stop("Stage 4 — manifest", f"manifest creation failed: {exc}")
+        report["manifest"]["created"] = True
+
+    if reuse_manifest:
+        print(f"Reusing existing manifest: {manifest_path}")
+    else:
+        print(f"Unsigned manifest written: {manifest_path}")
     print(
         "Public key for later verification (out of band; not embedded in "
         f"the signed manifest): {public_key.hex()}"
@@ -1330,7 +1512,11 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     print("Unsigned manifest contents (the exact payload Stage 5 will sign):")
     print(manifest_json, end="")
     print("Stage 4 complete. The manifest is unsigned; signing was not run.")
-    _setup_progress_done(4, "Manifest", "unsigned manifest written")
+    _setup_progress_done(
+        4,
+        "Manifest",
+        "existing manifest reused" if reuse_manifest else "unsigned manifest written",
+    )
     signed_manifest_path = Path("state/manifest.signed.json")
     report["signing"]["path"] = signed_manifest_path
     report["current_stage"] = "Stage 5 — manual signing"

@@ -375,7 +375,7 @@ def test_setup_does_not_overwrite_existing_keys_without_approval(tmp_path, monke
     public_path = tmp_path / "public.pub"
     private_path.write_bytes(b"existing private bytes")
     public_path.write_bytes(b"existing public bytes")
-    monkeypatch.setattr("builtins.input", lambda prompt: "no")
+    monkeypatch.setattr("builtins.input", lambda prompt: "q")
 
     assert cli.main(_setup_args(private_path, public_path)) == 1
 
@@ -396,7 +396,7 @@ def test_setup_overwrites_existing_keys_only_after_approval(tmp_path, monkeypatc
     artifact.write_text("demo", encoding="utf-8")
     _set_responses(
         monkeypatch,
-        ["yes", "1", str(artifact), "yes", "demo-release", "1", "yes"],
+        ["2", "1", str(artifact), "yes", "demo-release", "1", "yes"],
     )
 
     assert cli.main(_setup_args(private_path, public_path)) == 0
@@ -524,7 +524,7 @@ def test_setup_self_check_reports_declined_key_overwrite(tmp_path, monkeypatch, 
     public_path.write_text("public-key-bytes", encoding="utf-8")
 
     result, _, _ = _run_setup_with_responses(
-        tmp_path, monkeypatch, ["no"]
+        tmp_path, monkeypatch, ["q"]
     )
 
     output = capsys.readouterr().out
@@ -886,13 +886,16 @@ def test_setup_stage4_refuses_existing_manifest_without_overwriting(
     manifest_path.write_bytes(existing)
 
     result, _, _ = _run_setup_with_responses(
-        tmp_path, monkeypatch, ["1", str(artifact), "yes"]
+        tmp_path, monkeypatch, ["1", str(artifact), "yes", "q"]
     )
 
     assert result == 1
     assert manifest_path.read_bytes() == existing
+    output = capsys.readouterr()
+    assert "is not a valid manifest" in output.out
+    assert "Reuse the existing manifest" not in output.out
     assert f"manifest file already exists: {Path('state/manifest.json')}" in (
-        capsys.readouterr().err
+        output.err
     )
 
 
@@ -1575,7 +1578,7 @@ def test_setup_progress_display_marks_failing_stage_and_stops(
     public_path.write_text("public-key-bytes", encoding="utf-8")
 
     result, _, _ = _run_setup_with_responses(
-        tmp_path, monkeypatch, ["no"]
+        tmp_path, monkeypatch, ["q"]
     )
 
     output = capsys.readouterr()
@@ -1620,3 +1623,147 @@ def test_setup_progress_display_shows_stage5_waiting_line(
     # input() without echoing the prompt, so ordering against it is
     # asserted by code inspection (the waiting line is printed immediately
     # before the _confirm_setup call in _setup_manual_signing).
+
+
+def test_setup_reuses_existing_keypair_when_chosen(tmp_path, monkeypatch, capsys):
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    cli.generate_keypair(private_path, public_path)
+    private_before = private_path.read_bytes()
+    public_before = public_path.read_bytes()
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    _set_responses(
+        monkeypatch,
+        ["1", "1", str(artifact), "yes", "demo-release", "3", "yes"],
+    )
+
+    assert cli.main(_setup_args(private_path, public_path)) == 0
+
+    output = capsys.readouterr().out
+    assert private_path.read_bytes() == private_before
+    assert public_path.read_bytes() == public_before
+    assert "Reusing existing keypair" in output
+    assert "existing keypair reused" in output
+    assert f"private key {private_path} (mode 0600); reused" in output
+    assert "newly generated" not in output
+
+
+def test_setup_reuse_keypair_stops_when_keys_are_invalid(
+    tmp_path, monkeypatch, capsys
+):
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    private_path.write_bytes(b"not a valid wif")
+    public_path.write_bytes(b"not a valid public key")
+    _set_responses(monkeypatch, ["1"])
+
+    assert cli.main(_setup_args(private_path, public_path)) == 1
+
+    output = capsys.readouterr()
+    assert "existing keypair could not be reused" in output.err
+    assert private_path.read_bytes() == b"not a valid wif"
+    assert public_path.read_bytes() == b"not a valid public key"
+
+
+def test_setup_partial_keypair_keeps_overwrite_confirmation(
+    tmp_path, monkeypatch, capsys
+):
+    # Only one half of the pair exists, so reuse is impossible and the
+    # wizard keeps the overwrite confirmation instead of offering it.
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    private_path.write_bytes(b"only a private key, no public key")
+    _set_responses(monkeypatch, ["no"])
+
+    assert cli.main(_setup_args(private_path, public_path)) == 1
+
+    output = capsys.readouterr()
+    assert "existing key files were not changed" in output.err
+    assert private_path.read_bytes() == b"only a private key, no public key"
+    assert not public_path.exists()
+
+
+def test_setup_resumes_from_stopped_run_and_reuses_manifest(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    # First run: stop at Stage 5 by declining the manual signing step.
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "7"],
+        manual_sign_response="no",
+    )
+    assert result == 1
+    manifest_path = tmp_path / "state" / "manifest.json"
+    manifest_before = manifest_path.read_bytes()
+    assert not (tmp_path / "state" / "manifest.signed.json").exists()
+
+    # Second run: reuse the keypair and the manifest, then complete.
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", "1", str(artifact), "yes", "1"],
+    )
+    assert result == 0
+    assert manifest_path.read_bytes() == manifest_before
+    output = capsys.readouterr().out
+    assert "Reusing existing keypair" in output
+    assert "Reusing existing manifest" in output
+    assert "existing manifest reused" in output
+
+
+def test_setup_regenerates_manifest_when_chosen(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    result, _, _ = _run_setup_with_responses(
+        tmp_path, monkeypatch, ["1", str(artifact), "yes", "demo-release", "7"]
+    )
+    assert result == 0
+    manifest_path = tmp_path / "state" / "manifest.json"
+    manifest_before = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", "1", str(artifact), "yes", "2", "demo-release-2", "8", "yes"],
+    )
+    assert result == 0
+    manifest_after = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest_after["release_id"] == "demo-release-2"
+    assert manifest_after["release_seq"] == 8
+    assert manifest_after != manifest_before
+    assert "Unsigned manifest written" in capsys.readouterr().out
+
+
+def test_setup_stale_manifest_offers_regenerate_but_not_reuse(
+    tmp_path, monkeypatch, capsys
+):
+    artifact_a = tmp_path / "artifact-a.txt"
+    artifact_a.write_text("aaa", encoding="utf-8")
+    artifact_b = tmp_path / "artifact-b.txt"
+    artifact_b.write_text("bbb", encoding="utf-8")
+    result, _, _ = _run_setup_with_responses(
+        tmp_path, monkeypatch, ["1", str(artifact_a), "yes", "demo-release", "7"]
+    )
+    assert result == 0
+    manifest_path = tmp_path / "state" / "manifest.json"
+    manifest_before = manifest_path.read_bytes()
+
+    # Second run selects a different artifact, so the old manifest is stale.
+    result, _, _ = _run_setup_with_responses(
+        tmp_path, monkeypatch, ["1", "1", str(artifact_b), "yes", "q"]
+    )
+    assert result == 1
+    assert manifest_path.read_bytes() == manifest_before
+    output = capsys.readouterr()
+    assert "does not match the selected artifacts" in output.out
+    assert "Reuse the existing manifest" not in output.out

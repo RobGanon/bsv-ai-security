@@ -82,7 +82,12 @@ prints a receipt showing what ran and what was checked.
 SealRun proves what your AI actually ran — not whether it behaved well,
 and not whether its outputs were true. Try it, then try breaking it:
 
-1. Install the release candidate: `uv tool install sealrun==0.6.0rc1`
+1. Easiest way: download the installer, read it, then run it:
+   `curl -O https://raw.githubusercontent.com/RobGanon/bsv-ai-security/main/install.sh`
+   `less install.sh` — read it first — then `bash install.sh`
+   It installs uv if you don't have it, installs SealRun, and starts
+   `sealrun setup` for you.
+   Prefer to do it by hand? `uv tool install sealrun==0.6.0rc1`
    (puts `sealrun` in `~/.local/bin`, which is on PATH on most systems).
    Or clone the repo and `pip install -e .` for the latest main.
    No uv yet? Install it first: https://docs.astral.sh/uv/getting-started/installation/

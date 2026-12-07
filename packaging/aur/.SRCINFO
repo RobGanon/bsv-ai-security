@@ -1,0 +1,15 @@
+pkgbase = sealrun
+	pkgdesc = Local AI artifact verification and tamper-evident audit prototype
+	pkgver = 0.6.0rc1
+	pkgrel = 1
+	url = https://github.com/RobGanon/bsv-ai-security
+	arch = any
+	license = MIT
+	makedepends = python-build
+	makedepends = python-installer
+	makedepends = python-setuptools
+	depends = python
+	source = sealrun-0.6.0rc1.tar.gz::https://files.pythonhosted.org/packages/c4/a6/b96a5a50bb8d0ee80645738d2489e40264158662f6f076641b1bbefba115/sealrun-0.6.0rc1.tar.gz
+	sha256sums = 58f69740f21b155004cdc4a1ee43b0aad9b83d0436a08ecb67cd0ddf9085f2f7
+
+pkgname = sealrun

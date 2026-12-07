@@ -1,0 +1,25 @@
+# Maintainer: Rob Ganon <RobGanon@users.noreply.github.com>
+# SealRun — local AI artifact verification and tamper-evident audit.
+# Built from the PyPI release (sdist). Stdlib-only Python, no runtime deps.
+pkgname=sealrun
+pkgver=0.6.0rc1
+pkgrel=1
+pkgdesc="Local AI artifact verification and tamper-evident audit prototype"
+arch=('any')
+url="https://github.com/RobGanon/bsv-ai-security"
+license=('MIT')
+depends=('python')
+makedepends=('python-build' 'python-installer' 'python-setuptools')
+source=("$pkgname-$pkgver.tar.gz::https://files.pythonhosted.org/packages/c4/a6/b96a5a50bb8d0ee80645738d2489e40264158662f6f076641b1bbefba115/sealrun-0.6.0rc1.tar.gz")
+sha256sums=('58f69740f21b155004cdc4a1ee43b0aad9b83d0436a08ecb67cd0ddf9085f2f7')
+
+build() {
+  cd "$pkgname-$pkgver"
+  python -m build --wheel --no-isolation
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

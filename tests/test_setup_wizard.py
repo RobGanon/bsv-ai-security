@@ -3,6 +3,7 @@ import json
 import os
 import stat
 import subprocess
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,7 +30,7 @@ def _stage7_test_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(
         cli,
         "_setup_journal_path",
-        lambda child_uid, report=None: tmp_path / "journal.jsonl",
+        lambda child_uid, report=None, **kwargs: tmp_path / "journal.jsonl",
     )
     monkeypatch.setattr(cli, "launch", lambda *args, **kwargs: 0)
 
@@ -133,6 +134,72 @@ def test_setup_journal_path_refuses_existing_journal_without_overwriting(
         _setup_journal_path_impl(12345)
 
     assert journal.read_bytes() == existing
+
+
+def test_setup_journal_path_archives_existing_journal_when_chosen(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        cli.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=str(tmp_path))
+    )
+    _fake_root_owned_path_metadata(monkeypatch)
+    monkeypatch.setattr(cli, "assert_journal_writer_isolation", lambda *args: None)
+    journal = _setup_journal_path_impl(12345)
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    existing = b"existing journal bytes\n"
+    journal.write_bytes(existing)
+
+    archived = _setup_journal_path_impl(12345, on_existing=lambda path: "archive")
+
+    assert archived == journal
+    assert not journal.exists()
+    backups = sorted(journal.parent.glob("journal.jsonl.*-backup"))
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == existing
+
+
+def test_setup_journal_path_refuses_existing_journal_when_stop_chosen(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(
+        cli.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=str(tmp_path))
+    )
+    _fake_root_owned_path_metadata(monkeypatch)
+    monkeypatch.setattr(cli, "assert_journal_writer_isolation", lambda *args: None)
+    journal = _setup_journal_path_impl(12345)
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    existing = b"existing journal bytes\n"
+    journal.write_bytes(existing)
+
+    with pytest.raises(cli.VerificationError, match="journal already exists"):
+        _setup_journal_path_impl(12345, on_existing=lambda path: None)
+
+    assert journal.read_bytes() == existing
+    assert not list(journal.parent.glob("journal.jsonl.*-backup"))
+
+
+def test_setup_journal_archive_name_does_not_overwrite_an_earlier_backup(tmp_path):
+    journal = tmp_path / "journal.jsonl"
+    fixed = datetime(2026, 12, 6, 20, 30, 15)
+    journal.write_bytes(b"first run\n")
+    first = cli._archive_existing_journal(journal, now=fixed)
+    assert first.name == "journal.jsonl.2026-12-06-203015-backup"
+    assert first.read_bytes() == b"first run\n"
+
+    journal.write_bytes(b"second run\n")
+    second = cli._archive_existing_journal(journal, now=fixed)
+    assert second.name == "journal.jsonl.2026-12-06-203015-backup-2"
+    assert second.read_bytes() == b"second run\n"
+    assert first.read_bytes() == b"first run\n"
+
+
+def test_choose_existing_journal_stops_on_eof(monkeypatch):
+    def eof(prompt):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", eof)
+
+    assert cli._choose_existing_journal(Path("journal.jsonl")) is None
 
 
 def _set_environment(
@@ -1035,6 +1102,74 @@ def test_setup_stage7_hands_verified_envelope_to_v2_launch_and_reads_descriptors
     assert [event[0] for event in events] == ["verified", "launch"]
     output = capsys.readouterr().out
     assert "Stage 7 complete" in output
+
+
+def _run_setup_with_stale_journal(tmp_path, monkeypatch, responses):
+    """Drive the wizard with a stale journal waiting at Stage 7.
+
+    Restores the real `_setup_journal_path` (the autouse fixture fakes
+    it) pointed at tmp_path, and pre-creates the journal there. The
+    ownership/isolation checks are mocked out — the direct tests cover
+    them — so this exercises the prompt and the archive, not the
+    filesystem guards.
+    """
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    _set_environment(monkeypatch)
+    _run_elevated_launch_in_process(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        cli.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=str(tmp_path))
+    )
+    monkeypatch.setattr(
+        cli, "_assert_root_owned_journal_directory", lambda *args: None
+    )
+    monkeypatch.setattr(cli, "assert_journal_writer_isolation", lambda *args: None)
+    monkeypatch.setattr(cli, "_setup_journal_path", _setup_journal_path_impl)
+    stale = tmp_path / ".local" / "state" / "sealrun" / "journal.jsonl"
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    existing = b'{"event": "earlier run"}\n'
+    stale.write_bytes(existing)
+    _set_responses(
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1", "yes", "yes", *responses],
+    )
+    result = cli.main(_setup_args(tmp_path / "private.wif", tmp_path / "public.pub"))
+    return result, stale, existing
+
+
+def test_setup_stage7_archives_stale_journal_and_continues(
+    tmp_path, monkeypatch, capsys
+):
+    result, stale, existing = _run_setup_with_stale_journal(
+        tmp_path, monkeypatch, ["1"]
+    )
+
+    assert result == 0
+    assert not stale.exists()
+    backups = sorted(stale.parent.glob("journal.jsonl.*-backup"))
+    assert len(backups) == 1
+    assert backups[0].read_bytes() == existing
+    output = capsys.readouterr().out
+    assert "An earlier run already left a journal" in output
+    assert "Archived the existing journal" in output
+    assert "Stage 7 complete" in output
+
+
+def test_setup_stage7_stop_at_stale_journal_leaves_it_untouched(
+    tmp_path, monkeypatch, capsys
+):
+    result, stale, existing = _run_setup_with_stale_journal(
+        tmp_path, monkeypatch, ["q"]
+    )
+
+    assert result == 1
+    assert stale.read_bytes() == existing
+    assert not list(stale.parent.glob("journal.jsonl.*-backup"))
+    output = capsys.readouterr().out
+    assert "An earlier run already left a journal" in output
+    assert "already existed and was refused" in output
+    assert "Stage 7 complete" not in output
 
 
 def test_setup_stage7_real_v2_launch_reads_verified_artifact_descriptors(

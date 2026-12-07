@@ -13,6 +13,7 @@ import struct
 import sys
 import tempfile
 from collections.abc import Callable
+from datetime import datetime
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
@@ -460,7 +461,97 @@ def _assert_root_owned_journal_directory(path: Path, role: str) -> None:
         )
 
 
-def _setup_journal_path(child_uid: int, report: dict | None = None) -> Path:
+def _journal_archive_name(journal: Path, now: datetime | None = None) -> Path:
+    """Timestamped backup name for an existing journal.
+
+    ``journal.jsonl.2026-12-06-203015-backup``; if that name is already
+    taken, ``-2``, ``-3`` ... are appended so an archive never overwrites
+    an earlier backup. ``now`` is injectable so tests can force a name
+    collision.
+    """
+    stamp = (now or datetime.now()).strftime("%Y-%m-%d-%H%M%S")
+    candidate = journal.with_name(f"{journal.name}.{stamp}-backup")
+    if not os.path.lexists(candidate):
+        return candidate
+    suffix = 2
+    while True:
+        candidate = journal.with_name(
+            f"{journal.name}.{stamp}-backup-{suffix}"
+        )
+        if not os.path.lexists(candidate):
+            return candidate
+        suffix += 1
+
+
+def _archive_existing_journal(journal: Path, *, now: datetime | None = None) -> Path:
+    """Move an existing journal aside to a timestamped backup.
+
+    A rename within the same directory, so the old bytes are preserved
+    untouched and the move is atomic. Only a regular file is archived;
+    anything else at the journal path is refused, never moved. Raises
+    VerificationError (fail closed) if the move cannot be done.
+    """
+    if journal.is_symlink() or not journal.is_file():
+        raise VerificationError(
+            f"existing journal at {journal} is not a regular file; "
+            "refusing to move it aside"
+        )
+    backup = _journal_archive_name(journal, now=now)
+    try:
+        os.rename(journal, backup)
+    except OSError as exc:
+        raise VerificationError(
+            f"cannot archive existing journal {journal} to {backup}: {exc}"
+        ) from exc
+    print(f"Archived the existing journal to {backup}")
+    return backup
+
+
+def _choose_existing_journal(journal: Path) -> str | None:
+    """Offer archive-and-continue / stop when a journal already exists.
+
+    Returns "archive" or None (stop). The existing journal is the record
+    of an earlier run; Stage 7 needs a fresh journal for this run and
+    never adds to or overwrites the old one, so the only way forward is
+    to move the old journal aside (its bytes are preserved untouched in
+    the backup) and start fresh. There is no continue/append choice:
+    appending this run's first launch to another run's journal would mix
+    two runs in one chain.
+    """
+    print(f"An earlier run already left a journal at {journal}.")
+    print(
+        "Stage 7 needs a fresh journal for this run; it will not add "
+        "to the old one."
+    )
+    print("1) Archive the old journal (kept, never deleted) and start a fresh one")
+    print("q) Stop setup")
+    while True:
+        try:
+            choice = input("Choose [1/q]: ").strip().lower()
+        except EOFError:
+            return None
+        if choice in {"1", "archive"}:
+            return "archive"
+        if choice in {"q", "quit"}:
+            return None
+        print("Choose 1 or q.")
+
+
+def _setup_journal_path(
+    child_uid: int,
+    report: dict | None = None,
+    *,
+    on_existing: Callable[[Path], str | None] | None = None,
+) -> Path:
+    """Prepare the isolated Stage 7 journal path.
+
+    When a journal already exists at that path, the default (no
+    ``on_existing``) is the old behaviour: refuse, never reuse or
+    overwrite it. Callers that can ask the user pass
+    ``_choose_existing_journal`` as ``on_existing``: choosing "archive"
+    moves the old journal aside to a timestamped backup and the fresh
+    journal proceeds; choosing stop refuses exactly as the default.
+    """
     try:
         root_home = Path(pwd.getpwuid(0).pw_dir)
     except (KeyError, OSError) as exc:
@@ -490,12 +581,15 @@ def _setup_journal_path(child_uid: int, report: dict | None = None) -> Path:
     if report is not None:
         report["journal"]["path"] = journal
     if os.path.lexists(journal):
-        if report is not None:
-            report["journal"]["status"] = "already existed and was refused"
-        raise VerificationError(
-            f"v2 journal already exists at {journal}; refusing to reuse or "
-            "overwrite existing state during the first launch"
-        )
+        if on_existing is not None and on_existing(journal) == "archive":
+            _archive_existing_journal(journal)
+        else:
+            if report is not None:
+                report["journal"]["status"] = "already existed and was refused"
+            raise VerificationError(
+                f"v2 journal already exists at {journal}; refusing to reuse or "
+                "overwrite existing state during the first launch"
+            )
     assert_journal_writer_isolation(journal, child_uid)
     return journal
 
@@ -535,7 +629,9 @@ def _setup_after_verification(
         if not isinstance(payload, dict):
             raise VerificationError("verified manifest has no payload object")
         release_seq = validate_checkpoint_seq(payload.get("release_seq"))
-        journal = _setup_journal_path(child_uid, report=report)
+        journal = _setup_journal_path(
+            child_uid, report=report, on_existing=_choose_existing_journal
+        )
         if report is not None:
             report["journal"]["path"] = journal
         public_key = load_public_key(public_key_path)

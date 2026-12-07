@@ -453,6 +453,15 @@ def _run_elevated_launch_in_process(monkeypatch):
     install this shim so they exercise the launch path directly instead
     of the sudo subprocess. The sudo invocation itself is covered by
     test_setup_stage7_elevates_only_the_launch_when_unprivileged.
+
+    The Stage 7 child identity is faked to (1000, 1000) here, matching
+    the autouse `_setup_caller_identity` fake: `_setup_launch_identity`
+    reads the real process uid/gid when unprivileged, so without this the
+    child identity — and any assertion on it — would depend on the uid
+    of whoever runs the tests. The one test that runs the real v2 launch
+    (test_setup_stage7_real_v2_launch_reads_verified_artifact_descriptors)
+    must run the child as the real test user, so it re-fakes
+    `_setup_launch_identity` to the real (uid, gid) after this shim.
     """
 
     def run_elevated_in_process(
@@ -468,6 +477,7 @@ def _run_elevated_launch_in_process(monkeypatch):
         )
 
     monkeypatch.setattr(cli, "_setup_elevated_launch", run_elevated_in_process)
+    monkeypatch.setattr(cli, "_setup_launch_identity", lambda: (1000, 1000))
 
 
 def test_setup_self_check_report_covers_completed_run_without_private_material(
@@ -475,6 +485,10 @@ def test_setup_self_check_report_covers_completed_run_without_private_material(
 ):
     artifact = tmp_path / "artifact.txt"
     artifact.write_text("demo", encoding="utf-8")
+    # Stage 7's child identity comes from _setup_launch_identity, which
+    # reads the real process uid/gid when unprivileged; fake it so the
+    # reported "child uid=1000, gid=1000" holds for any test runner.
+    monkeypatch.setattr(cli, "_setup_launch_identity", lambda: (1000, 1000))
     result, private_path, public_path = _run_setup_with_responses(
         tmp_path,
         monkeypatch,
@@ -1035,6 +1049,10 @@ def test_setup_stage7_real_v2_launch_reads_verified_artifact_descriptors(
     # Unprivileged wizard elevates Stage 7 via sudo; run the launch
     # in-process here so the real v2 launch itself is what gets tested.
     _run_elevated_launch_in_process(monkeypatch)
+    # The shim fakes the Stage 7 child identity to (1000, 1000), but the
+    # real v2 launch must run as the real test user: a non-root process
+    # cannot drop to a different uid. Restore the real identity here.
+    monkeypatch.setattr(cli, "_setup_launch_identity", lambda: (uid, gid))
     monkeypatch.setattr(
         launcher_module, "assert_journal_writer_isolation", lambda *args, **kwargs: None
     )

@@ -423,6 +423,25 @@ def _setup_caller_identity() -> tuple[int, int]:
     return uid, gid
 
 
+def _setup_launch_identity() -> tuple[int, int]:
+    """Return the (uid, gid) the Stage 7 demo child should run as.
+
+    When the wizard itself runs privileged (under sudo), the child is the
+    invoking user, from SUDO_UID/SUDO_GID. When the wizard runs
+    unprivileged, the child is the current user; only the Stage 7 launch
+    elevates, via sudo. A root child is always refused.
+    """
+    if os.geteuid() == 0:
+        return _setup_caller_identity()
+    uid, gid = os.getuid(), os.getgid()
+    if uid == 0 or gid == 0:
+        raise VerificationError(
+            "Stage 7 requires a non-root invoking user; refusing to run "
+            "the demo as root."
+        )
+    return uid, gid
+
+
 def _assert_root_owned_journal_directory(path: Path, role: str) -> None:
     try:
         info = path.lstat()
@@ -589,6 +608,164 @@ def _setup_after_verification(
         report["journal"]["status"] = "seeded checkpoint 0"
     print("Stage 7 complete: the verified artifacts were read through their descriptors.")
     return 0
+
+
+def _setup_journal_path_for_report() -> Path | None:
+    """Return the Stage 7 journal path without creating anything.
+
+    Same derivation as _setup_journal_path (the privileged account's
+    home), used only to fill the self-check report when the launch runs
+    in a sudo subprocess that owns the report. Returns None when the
+    privileged account's home cannot be located.
+    """
+    try:
+        root_home = Path(pwd.getpwuid(0).pw_dir)
+    except (KeyError, OSError):
+        return None
+    return root_home / ".local" / "state" / "sealrun" / "journal.jsonl"
+
+
+def _run_privileged_setup_launch(argv: list[str]) -> subprocess.CompletedProcess:
+    """Run the privileged Stage 7 launch under sudo (thin seam, mockable)."""
+    return subprocess.run(argv, check=False)
+
+
+def _setup_elevated_launch(
+    verified_manifest: dict,
+    *,
+    root: Path,
+    public_key_path: Path,
+    child_uid: int,
+    child_gid: int,
+    report: dict | None = None,
+) -> int:
+    """Run Stage 7 under sudo; Stages 1-6 stay unprivileged.
+
+    The privileged step is the `setup-launch` subcommand below, which
+    re-verifies the manifest itself (via launch()) and launches the demo
+    as the given uid/gid. This function only maps its exit status into
+    the wizard report: 0 launched, 2 first launch not approved, anything
+    else failed. The launch output — including the sudo prompt — goes
+    straight to the terminal, so the user sees it live.
+    """
+    journal = _setup_journal_path_for_report()
+    if report is not None:
+        report["stage7"] = {
+            "status": "not run",
+            "detail": "privileged launch has not run",
+        }
+        if journal is not None:
+            report["journal"]["path"] = journal
+    manifest_path = Path("state/manifest.signed.json").resolve()
+    argv = [
+        "sudo",
+        sys.executable,
+        "-m",
+        "sealrun.cli",
+        "setup-launch",
+        "--manifest",
+        os.fspath(manifest_path),
+        "--root",
+        os.fspath(Path(root).resolve()),
+        "--public-key",
+        os.fspath(Path(public_key_path).resolve()),
+        "--uid",
+        str(child_uid),
+        "--gid",
+        str(child_gid),
+    ]
+    print("Stage 7 needs privilege for the launch only; elevating with sudo.")
+    print(" ".join(shlex.quote(part) for part in argv))
+    try:
+        completed = _run_privileged_setup_launch(argv)
+    except OSError as exc:
+        if report is not None:
+            report["stage7"] = {
+                "status": "failed",
+                "detail": f"could not run sudo for the Stage 7 launch: {exc}",
+            }
+        print(f"ERROR: Stage 7 launch could not start: {exc}", file=sys.stderr)
+        return 1
+    if completed.returncode == 0:
+        if report is not None:
+            report["stage7"] = {
+                "status": "launched",
+                "uid": child_uid,
+                "gid": child_gid,
+                "journal": journal,
+            }
+            report["journal"]["status"] = "seeded checkpoint 0"
+        print("Stage 7 complete: the verified artifacts were read through their descriptors.")
+        return 0
+    if completed.returncode == 2:
+        if report is not None:
+            report["stage7"] = {
+                "status": "not run",
+                "detail": "first launch was not approved",
+            }
+        print("Setup stopped: the first launch was not approved.", file=sys.stderr)
+        return 1
+    if report is not None:
+        report["stage7"] = {
+            "status": "failed",
+            "detail": (
+                "privileged Stage 7 launch failed "
+                f"(exit status {completed.returncode}); see the launch "
+                "output above"
+            ),
+        }
+        if journal is not None:
+            report["journal"]["status"] = "seed status unknown after launch failure"
+    print(
+        "ERROR: Stage 7 privileged launch failed "
+        f"(exit status {completed.returncode}). Setup stopped; no "
+        "continue-anyway path is available.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def _setup_launch(args) -> int:
+    """Privileged Stage 7 step, invoked under sudo by `sealrun setup`.
+
+    Re-reads the signed manifest from disk and runs the first verified
+    launch as the given uid/gid. The manifest is re-verified by launch()
+    itself, so this step trusts nothing the unprivileged wizard claimed.
+    Exit status: 0 launched, 2 first launch not approved, 1 failed.
+    """
+    try:
+        envelope = _read_json(args.manifest)
+    except (OSError, VerificationError) as exc:
+        print(f"ERROR: cannot read signed manifest: {exc}", file=sys.stderr)
+        return 1
+    if not isinstance(envelope, dict):
+        print("ERROR: signed manifest must be a JSON object", file=sys.stderr)
+        return 1
+    report = {
+        "stage7": {
+            "status": "not run",
+            "detail": "launch approval has not been given",
+        },
+        "journal": {"path": None, "status": "not created"},
+    }
+    try:
+        result = _setup_after_verification(
+            envelope,
+            root=args.root,
+            public_key_path=args.public_key,
+            child_uid=args.uid,
+            child_gid=args.gid,
+            report=report,
+        )
+    except Exception as exc:  # noqa: BLE001 - privileged step must fail closed
+        print(f"ERROR: Stage 7 launch failed: {exc}", file=sys.stderr)
+        return 1
+    if result == 0:
+        return 0
+    if report["stage7"]["status"] == "not run":
+        # The launch was declined, not failed.
+        return 2
+    return 1
 
 
 def _artifact_path_error(path: Path) -> str | None:
@@ -911,20 +1088,8 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         _setup_progress_failed(stage, detail)
         return code
 
-    report["current_stage"] = "Stage 7 preflight"
-    try:
-        child_uid, child_gid = _setup_caller_identity()
-    except VerificationError as exc:
-        print(f"Setup stopped: {exc}", file=sys.stderr)
-        return stop("Stage 7 preflight", str(exc))
-    try:
-        caller_name = pwd.getpwuid(child_uid).pw_name
-    except (KeyError, OSError):
-        caller_name = f"uid {child_uid}"
-    print(f"[✓] Preflight — running as sudo for {caller_name}")
-    _setup_progress_header()
-
     report["current_stage"] = "Stage 1 — environment"
+    _setup_progress_header()
     _setup_progress_start(1, "Environment")
     (
         python_ok,
@@ -1225,14 +1390,28 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         return result
     report["current_stage"] = "Stage 7 — launch"
     _setup_progress_start(7, "First verified launch")
-    result = _setup_after_verification(
-        verified_manifest,
-        root=root,
-        public_key_path=args.public_key,
-        child_uid=child_uid,
-        child_gid=child_gid,
-        report=report,
-    )
+    try:
+        child_uid, child_gid = _setup_launch_identity()
+    except VerificationError as exc:
+        return stop("Stage 7 — launch", str(exc))
+    if os.geteuid() == 0:
+        result = _setup_after_verification(
+            verified_manifest,
+            root=root,
+            public_key_path=args.public_key,
+            child_uid=child_uid,
+            child_gid=child_gid,
+            report=report,
+        )
+    else:
+        result = _setup_elevated_launch(
+            verified_manifest,
+            root=root,
+            public_key_path=args.public_key,
+            child_uid=child_uid,
+            child_gid=child_gid,
+            report=report,
+        )
     if result != 0:
         return stop(
             "Stage 7 — launch",
@@ -1687,6 +1866,17 @@ def main(argv=None):
     p.add_argument("--private-key", type=Path, default=Path("keys/private.wif"))
     p.add_argument("--public-key", type=Path, default=Path("keys/public.pub"))
 
+    p = sub.add_parser(
+        "setup-launch",
+        help="run the wizard Stage 7 first verified launch (internal: "
+        "invoked under sudo by 'sealrun setup' when it runs unprivileged)",
+    )
+    p.add_argument("--manifest", required=True, type=Path)
+    p.add_argument("--root", required=True, type=Path)
+    p.add_argument("--public-key", required=True, type=Path)
+    p.add_argument("--uid", required=True, type=int)
+    p.add_argument("--gid", required=True, type=int)
+
     p = sub.add_parser("keygen", help="generate a development secp256k1 keypair")
     p.add_argument("--private-key", required=True, type=Path)
     p.add_argument("--public-key", required=True, type=Path)
@@ -2043,6 +2233,8 @@ def main(argv=None):
     try:
         if args.command == "setup":
             return _setup(args)
+        elif args.command == "setup-launch":
+            return _setup_launch(args)
         elif args.command == "keygen":
             generate_keypair(args.private_key, args.public_key, force=args.force)
             print("Development keypair generated. Protect the private key.")

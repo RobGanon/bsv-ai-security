@@ -657,15 +657,21 @@
       </div>
       <div class="install-box">
         <div class="install-row">
-          <code><span class="prompt">$</span> <span id="installCmd">git clone https://github.com/RobGanon/bsv-ai-security.git</span></code>
-          <button class="copy-btn" id="copyBtn" type="button">Copy</button>
+          <code><span class="prompt">$</span> <span id="oneCmd">curl -O https://raw.githubusercontent.com/RobGanon/bsv-ai-security/main/install.sh</span></code>
+          <button class="copy-btn" id="copyOneBtn" type="button">Copy</button>
         </div>
-        <p class="install-note" style="padding-bottom:0">Or install the release candidate with uv:</p>
+        <p class="install-note" style="padding-bottom:0">Easiest way to install: download the installer above, read it first (<code>less install.sh</code>), then run it (<code>bash install.sh</code>). It installs uv if you don't have it, installs SealRun, and starts <code>sealrun setup</code> for you.</p>
+        <p class="install-note" style="padding-bottom:0">Prefer to do it by hand? Install the release candidate with uv:</p>
         <div class="install-row" style="padding-top:8px">
           <code><span class="prompt">$</span> <span id="pipCmd">uv tool install sealrun==0.6.0rc1</span></code>
           <button class="copy-btn" id="copyPipBtn" type="button">Copy</button>
         </div>
         <p class="install-note" style="padding-bottom:0">No uv yet? Install it first: <a href="https://docs.astral.sh/uv/getting-started/installation/">docs.astral.sh/uv/getting-started/installation</a>. <code>uv tool install</code> puts <code>sealrun</code> in <code>~/.local/bin</code> — if <code>sealrun</code> still isn't found after install, check that <code>~/.local/bin</code> is on your PATH.</p>
+        <p class="install-note" style="padding-bottom:0">Or get the source:</p>
+        <div class="install-row" style="padding-top:8px">
+          <code><span class="prompt">$</span> <span id="installCmd">git clone https://github.com/RobGanon/bsv-ai-security.git</span></code>
+          <button class="copy-btn" id="copyBtn" type="button">Copy</button>
+        </div>
         <p class="install-note" style="padding-bottom:0">Get step-by-step guidance from the environment check through keys, artifacts, your manifest, manual signing, verification, and first launch—with a self-check report at the end.</p>
         <div class="install-row" style="padding-top:8px">
           <code><span class="prompt">$</span> <span id="setupCmd">sealrun setup</span></code>
@@ -790,6 +796,7 @@
   wireCopy('copyBtn', 'installCmd');
   wireCopy('copyPipBtn', 'pipCmd');
   wireCopy('copySetupBtn', 'setupCmd');
+  wireCopy('copyOneBtn', 'oneCmd');
 
   /* ---------- Interactive sealed-journal demo ---------- */
   var body = document.getElementById('demoBody');

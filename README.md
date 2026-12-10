@@ -87,7 +87,7 @@ and not whether its outputs were true. Try it, then try breaking it:
    `less install.sh` — read it first — then `bash install.sh`
    It installs uv if you don't have it, installs SealRun, and starts
    `sealrun setup` for you.
-   Prefer to do it by hand? `uv tool install sealrun==0.6.0rc1`
+   Prefer to do it by hand? `uv tool install sealrun==0.6.0`
    (puts `sealrun` in `~/.local/bin`, which is on PATH on most systems).
    Or clone the repo and `pip install -e .` for the latest main.
    No uv yet? Install it first: https://docs.astral.sh/uv/getting-started/installation/

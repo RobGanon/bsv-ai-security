@@ -3,7 +3,7 @@
 #
 # What it does:
 #   1. Makes sure `uv` is installed (installs it first if it is missing).
-#   2. Installs SealRun with `uv tool install sealrun==0.6.0rc1`.
+#   2. Installs SealRun with `uv tool install sealrun==0.6.0`.
 #   3. Makes sure ~/.local/bin is on your PATH.
 #   4. Runs `sealrun setup`, which guides you through your first
 #      verified launch (keys, artifacts, manifest, manual signing,
@@ -14,7 +14,7 @@
 #   less install.sh        # read it first
 #   bash install.sh
 #
-# NOTE: the version below is pinned to the current release (0.6.0rc1).
+# NOTE: the version below is pinned to the current release (0.6.0).
 # It must be updated on each release. There is no version detection
 # here on purpose, so this script stays short enough to read and audit.
 #
@@ -23,7 +23,7 @@
 
 set -euo pipefail
 
-VERSION="0.6.0rc1"
+VERSION="0.6.0"
 UV_INSTALL_URL="https://astral.sh/uv/install.sh"
 SEALRUN_BIN="$HOME/.local/bin/sealrun"
 

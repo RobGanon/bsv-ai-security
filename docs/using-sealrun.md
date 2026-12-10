@@ -367,7 +367,7 @@ sealrun --version
 ```
 
 ```
-sealrun 0.6.0rc1
+sealrun 0.6.0
 ```
 
 If you installed from PyPI, update with:
@@ -379,7 +379,7 @@ pip install --upgrade sealrun
 To get a specific version instead:
 
 ```bash
-pip install sealrun==0.6.0rc1
+pip install sealrun==0.6.0
 ```
 
 If you installed from a clone with `pip install -e .`, update by

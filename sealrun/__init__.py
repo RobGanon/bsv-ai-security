@@ -1,5 +1,5 @@
 """Phase 1 AI artifact verification prototype."""
 
-__version__ = "0.6.0rc1"
+__version__ = "0.6.0"
 
 from .checkpoint_seq import validate_checkpoint_seq

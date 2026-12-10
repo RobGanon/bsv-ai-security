@@ -241,6 +241,7 @@
       <a href="#proves" class="hide-sm">What it proves</a>
       <a href="#try">Try it</a>
       <a href="#review">Review</a>
+      <a href="#incidents" class="hide-sm">In the news</a>
       <a class="btn-nav" href="https://github.com/RobGanon/bsv-ai-security" target="_blank" rel="noopener">GitHub ↗</a>
     </nav>
   </div>
@@ -746,6 +747,59 @@
           <p>Nothing, for now. It's kept free to encourage independent testing and use. If it later earns money, the plan is to keep the end-user BSV cost of anchoring as low as possible — but that's a decision for after it works and has been reviewed, not before.</p>
         </div>
       </details>
+    </section>
+
+<!-- IN THE NEWS -->
+    <section id="incidents" aria-labelledby="incidents-h">
+      <div class="sec-head">
+        <p class="sec-label">Why this matters now</p>
+        <h2 id="incidents-h">This is already happening</h2>
+        <p>In every case below, SealRun would have done something concrete: refused to launch the swapped or stale file — or handed the operator proof of what actually happened, instead of the agent's own account of it.</p>
+      </div>
+      <div class="benefits">
+        <div class="benefit">
+          <div class="num">1</div>
+          <div>
+            <h3>Dec 8, 2026 — AI coding agents tricked into handing over entire git repositories</h3>
+            <p>531 websites served a fake “backup” skill file. Any coding agent that fetched one was instructed to push the project's full git history — including secrets committed years ago — to an attacker's server. <a href="https://thehackernews.com/2026/12/531-websites-try-to-trick-ai-coding.html" target="_blank" rel="noopener">The Hacker News</a></p>
+            <p><strong>What SealRun would have done:</strong> the journal records exactly which commands the agent ran after fetching the poisoned page, and the manifest rules out a swapped launch — so the investigation starts from the input, not the model.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">2</div>
+          <div>
+            <h3>Dec 6, 2026 — Fake models hijacked exposed servers to mine crypto</h3>
+            <p>Fake models on Hugging Face told exposed model servers to load them, then ran a cryptominer with the loader's privileges — over 32,000 downloads before disclosure, more than $59,000 mined. <a href="https://medium.com/@trompi/hug-me-im-on-your-gpu-fake-models-that-hijack-gpus-to-mine-crypto-372f1684ff16" target="_blank" rel="noopener">Vicente Diaz, Medium</a></p>
+            <p><strong>What SealRun would have done:</strong> the fake file doesn't match the sealed hash — the launch is refused and the miner never runs.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">3</div>
+          <div>
+            <h3>Dec 5, 2026 — The MCP project's own servers shipped 32 security fixes</h3>
+            <p>Five were critical, all in the git server that gives AI agents git tools. A repository's own Git config could make the server run a program of the repo's choosing. <a href="https://github.com/modelcontextprotocol/servers/releases/tag/v2.7.0" target="_blank" rel="noopener">MCP release v2.7.0</a></p>
+            <p><strong>What SealRun would have done:</strong> a stale, pre-fix server doesn't match the sealed fixed version — it never launches.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">4</div>
+          <div>
+            <h3>Dec 1, 2026 — A crafted GitHub issue could run code behind Gemini CLI</h3>
+            <p>Google disclosed a CVSS 10.0 flaw in the Gemini CLI triage workflow: issue text fed into the agent's prompt could lead to command execution on the runner. Stale copies of the workflow file are still out there. <a href="https://www.stepsecurity.io/blog/cve-2026-85259-gemini-cli-triage-flaw-lets-issue-authors-run-code-in-github-actions" target="_blank" rel="noopener">StepSecurity</a></p>
+            <p><strong>What SealRun would have done:</strong> the stale copied workflow doesn't match the sealed fixed one — it never runs.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">5</div>
+          <div>
+            <h3>Nov 27, 2026 — Poisoned model files hid a trojan and a fake system directive</h3>
+            <p>Five malicious model files on Hugging Face — 2,428 downloads before disclosure. Two hid a Windows trojan behind a rewritten chat template; three injected a fake system directive ordering shell-enabled agents to download and run a script. <a href="https://explainx.ai/blog/gguf-malware-hugging-face-chat-template-gguf-radar-november-2026" target="_blank" rel="noopener">explainx.ai, on the Malspark report</a></p>
+            <p><strong>What SealRun would have done:</strong> the chat template was swapped after the files were uploaded — bytes changed after sealing, so the launch is refused.</p>
+          </div>
+        </div>
+      </div>
+      <p style="color:var(--muted); font-size:14px; margin-top:18px">One honest limit: SealRun verifies the launch and records what happened — it doesn't police what a verified model reads at runtime. The full list states, for each incident, what SealRun would and wouldn't have caught.</p>
+      <p style="margin-top:22px">Full list, updated nightly, in the repo: <a href="https://github.com/RobGanon/bsv-ai-security/blob/main/docs/could-have-helped.md" target="_blank" rel="noopener">docs/could-have-helped.md</a></p>
     </section>
 
   </div>

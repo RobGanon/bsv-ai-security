@@ -507,7 +507,7 @@
       <div class="hw-notes">
         <p><strong>One honest limit:</strong> without an anchor — or a checkpoint you trust — rolling the record back to an older, still-valid copy can’t be spotted on your own machine alone. Anchoring is what closes that gap.</p>
         <p>SealRun is a command-line tool for Linux. This diagram explains it — it isn’t a screenshot of an app, and there is no dashboard or graphical interface.</p>
-        <p>Research preview: the v2 flow works and has been tested end to end, but it hasn’t had an independent human review yet. Testnet by default; real-money anchoring stays gated until that review.</p>
+        <p>Research preview: the v2 flow works and has been tested end to end, but it hasn’t had an independent human review yet. Testnet by default; real-money anchoring is the maintainer’s conscious call, never automatic.</p>
       </div>
     </section>
 
@@ -641,7 +641,7 @@
             <li><b>Truthfulness</b> — a sealed journal faithfully proves what was <em>recorded</em>, not that the recorded claims were true.</li>
             <li><b>That the AI behaved well</b> — it proves what ran and what was logged; judging the work is still on you.</li>
             <li><b>Safety on its own</b> — verification is one layer. Sandboxing, permissions, and review still matter.</li>
-            <li><b>Mainnet readiness</b> — real-money anchoring stays gated until independent review is done.</li>
+            <li><b>Mainnet readiness</b> — real-money anchoring is off by default and needs explicit confirmation; testnet is the default.</li>
           </ul>
         </div>
       </div>
@@ -694,9 +694,9 @@
       </div>
       <div class="status-panel" role="note">
         <h3>Research preview — v2 not yet independently reviewed</h3>
-        <p>SealRun works today and has been dogfooded end-to-end on real sessions — sealed, verified, and anchored on testnet — but <strong>the v2 launch flow hasn't had an independent human review yet</strong>, and mainnet (real-money) anchoring is deliberately gated until that review happens, or the maintainer consciously decides otherwise.</p>
+        <p>SealRun works today and has been dogfooded end-to-end on real sessions — sealed, verified, and anchored on testnet — but <strong>the v2 launch flow hasn't had an independent human review yet</strong>. Mainnet (real-money) anchoring isn't gated on that review — it's the maintainer's conscious call, with testnet the default and mainnet requiring explicit confirmation.</p>
         <p>Use it now for testing, self-attestation, and low-stakes records. Don't treat it as strong evidence for anything that matters until the review lands.</p>
-        <p><strong>Want to help close that gap?</strong> Independent reviewers and testers are actively wanted. The review request, scope, and step-by-step tester instructions live in <a href="https://github.com/RobGanon/bsv-ai-security/issues/4" target="_blank" rel="noopener">Issue #4 on GitHub</a> — helpers who approve are credited in the repo, under the name or handle they choose.</p>
+        <p><strong>Want to help?</strong> A free or volunteer review is still welcome, and independent testers are actively wanted. The original review request (now closed) and its step-by-step tester instructions live in <a href="https://github.com/RobGanon/bsv-ai-security/issues/4" target="_blank" rel="noopener">Issue #4 on GitHub</a> — helpers are credited in the repo, under the name or handle they choose.</p>
         <div class="cta-row" style="margin-top:16px">
           <a class="btn btn-primary" href="https://github.com/RobGanon/bsv-ai-security/issues/4" target="_blank" rel="noopener">Read the review request</a>
           <a class="btn btn-ghost" href="https://github.com/RobGanon/bsv-ai-security" target="_blank" rel="noopener">Browse the repository</a>

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <meta name="color-scheme" content="light dark" />
 <meta name="description" content="SealRun verifies an AI session before it runs, then seals a tamper-evident record of what happened — so you can prove it later." />
-<link rel="icon" href="data:," />
+<link rel="icon" type="image/png" href="images/seal-logo.png" />
 <title>SealRun — Verify before it runs. Prove it after.</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -73,7 +73,7 @@
   header.nav{position:sticky; top:0; z-index:20; background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(10px); border-bottom:1px solid var(--line)}
   .nav-in{display:flex; align-items:center; gap:18px; padding:13px 0}
   .brand{display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:-.01em; color:var(--ink); text-decoration:none; font-size:19px}
-  .brand-mark{width:30px; height:30px; flex:0 0 30px}
+  .brand-mark{width:30px; height:30px; flex:0 0 30px; border-radius:7px}
   .nav-links{margin-left:auto; display:flex; gap:4px; align-items:center; flex-wrap:wrap}
   .nav-links a{color:var(--ink-2); text-decoration:none; font-size:14.5px; font-weight:500; padding:7px 10px; border-radius:8px}
   .nav-links a:hover{background:var(--surface-2); color:var(--ink)}
@@ -233,7 +233,7 @@
 <header class="nav">
   <div class="wrap nav-in">
     <a class="brand" href="#top" aria-label="SealRun home">
-      <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true"><circle cx="16" cy="16" r="13.5" style="stroke:var(--seal)" stroke-width="2.4"/><path d="M10.5 16.5l3.8 3.8L21.8 12" style="stroke:var(--teal)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <img class="brand-mark" src="images/seal-logo.png" alt="" aria-hidden="true" />
       SealRun
     </a>
     <nav class="nav-links" aria-label="Page">

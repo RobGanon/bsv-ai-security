@@ -19,14 +19,14 @@ makepkg -s
 ```
 
 That downloads the PyPI source tarball, verifies its checksum, builds the
-wheel, runs the test suite, and produces `sealrun-0.6.0-1-any.pkg.tar.zst`.
+wheel, and produces `sealrun-0.6.0-1-any.pkg.tar.zst`.
 Install it with:
 
 ```bash
 sudo pacman -U sealrun-0.6.0-1-any.pkg.tar.zst
 ```
 
-Skip the tests with `makepkg -s --nocheck` (faster; the suite is large).
+No tests run at build time — the PKGBUILD has no `check()` step (see Notes below); the suite is verified in CI.
 Clean the build directory with `makepkg -c` or by removing the
 `pkg/` and `src/` directories it creates.
 

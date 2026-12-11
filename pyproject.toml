@@ -15,5 +15,12 @@ test = ["pytest>=8.0"]
 [project.scripts]
 sealrun = "sealrun.cli:main"
 
+# Explicit package discovery: without this, setuptools' automatic
+# discovery treats any top-level directory (e.g. packaging/ for the
+# AUR files) as a second package and refuses to build. Only sealrun
+# is a Python package; everything else at the repo root is not.
+[tool.setuptools.packages.find]
+include = ["sealrun*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

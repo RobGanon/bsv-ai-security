@@ -19,11 +19,11 @@ makepkg -s
 ```
 
 That downloads the PyPI source tarball, verifies its checksum, builds the
-wheel, runs the test suite, and produces `sealrun-0.6.0rc1-1-any.pkg.tar.zst`.
+wheel, runs the test suite, and produces `sealrun-0.6.0-1-any.pkg.tar.zst`.
 Install it with:
 
 ```bash
-sudo pacman -U sealrun-0.6.0rc1-1-any.pkg.tar.zst
+sudo pacman -U sealrun-0.6.0-1-any.pkg.tar.zst
 ```
 
 Skip the tests with `makepkg -s --nocheck` (faster; the suite is large).
@@ -51,7 +51,7 @@ This cannot be done by an agent — it is your click and your key.
    byte-identical to what `makepkg` produces:
    `cd aur-sealrun && makepkg --printsrcinfo > .SRCINFO`
 6. **Commit and push:**
-   `git add PKGBUILD .SRCINFO && git commit -m "sealrun 0.6.0rc1-1" && git push`
+   `git add PKGBUILD .SRCINFO && git commit -m "sealrun 0.6.0-1" && git push`
 7. The package appears at https://aur.archlinux.org/packages/sealrun
    (it can take a few minutes). Users then install it with an AUR helper,
    e.g. `yay -S sealrun` or `paru -S sealrun`.

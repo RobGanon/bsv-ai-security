@@ -44,7 +44,9 @@ sealrun signer sign --config ~/signer/signer.json --tx <unsigned tx hex>
 # or: --expected-payload <hex> --override-expected
 #     (overrides the recorded expectation for this signing; the
 #      override flag is required — an unacknowledged override is
-#      refused before any prompt)
+#      refused before any prompt. An acknowledged override is
+#      bannered in the review display and recorded in the audit log
+#      as `expectation_overridden`, so it cannot pass unnoticed.)
 ```
 
 The flow:
@@ -57,7 +59,12 @@ The flow:
    unsigned tx hash, inputs, every output, fee, and the decoded
    payload (head hash, sequence range, release sequence, previous
    anchor txid). Compare the previous anchor txid and sequence range
-   against the last anchor you know of.
+   against the last anchor you know of. If the signing is checked
+   against a command-line `--expected-payload` instead of the recorded
+   expectation — or against a command-line payload with no recorded
+   expectation at all — the display opens with a loud warning banner
+   naming both values, and the override is written to the audit log
+   before you are asked to authenticate.
 3. **Authenticate + approve.** Username, password (no echo), then the
    current TOTP code from your authenticator app. Authentication
    unlocks signing for this one transaction only. The TOTP code is

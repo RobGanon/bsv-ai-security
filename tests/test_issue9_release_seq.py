@@ -23,6 +23,7 @@ from sealrun.anchor import (
     create_anchor_payload,
     decode_anchor_payload,
     encode_anchor_payload,
+    verify_anchor_chain,
     verify_journal_against_anchor,
 )
 from sealrun.cli import main
@@ -171,7 +172,56 @@ def test_acceptance_after_end_seq_not_counted(tmp_path):
     )
 
 
-def test_tampered_acceptance_refuses_anchor(tmp_path):
+def test_anchor_carries_checkpoint_forward_across_intervals(tmp_path):
+    # A24 / protocol section 3: release_seq is cumulative — the highest
+    # acceptance up to end_seq — not the max over the anchored interval
+    # alone. An acceptance at seq 3 (release 7) still sets the checkpoint
+    # of a later anchor covering [6, 10], which holds no acceptance of
+    # its own. An interval-scoped derivation would return 0 here, and
+    # that 0 would then be rejected by verify_anchor_chain's
+    # non-decreasing rule (and by checkpoint_cache.bootstrap_checkpoint,
+    # which requires the last anchor's release_seq to equal the max over
+    # the whole anchored prefix) — the literal-spec reading bricks
+    # normal operation after the first acceptance-free interval.
+    journal = tmp_path / "audit.jsonl"
+    key = _make_key()
+    manifests = []
+    append_audit_event(journal, "test", "one")
+    append_audit_event(journal, "test", "two")
+    _accept(journal, key, manifests, 7, "r-7")
+    append_audit_event(journal, "test", "four")
+    append_audit_event(journal, "test", "five")
+    append_audit_event(journal, "test", "six")
+    append_audit_event(journal, "test", "seven")
+    append_audit_event(journal, "test", "eight")
+    append_audit_event(journal, "test", "nine")
+    append_audit_event(journal, "test", "ten")
+    public_key = key.pubkey_compressed()
+    genesis = "1" * 64
+    first = create_anchor_payload(
+        journal, start_seq=1, end_seq=5, prev_txid=genesis,
+        manifests=manifests, public_key=public_key,
+    )
+    assert first["release_seq"] == 7
+    second = create_anchor_payload(
+        journal, start_seq=6, end_seq=10, prev_txid="a" * 64,
+        manifests=manifests, public_key=public_key,
+    )
+    assert second["release_seq"] == 7  # not 0: the checkpoint carries forward
+    # The two-anchor chain verifies: per-anchor values are non-decreasing.
+    chain = verify_anchor_chain(
+        [
+            {"payload_hex": first["payload_hex"], "txid": "a" * 64},
+            {"payload_hex": second["payload_hex"], "txid": "b" * 64},
+        ],
+        genesis,
+    )
+    assert chain["last_release_seq"] == 7
+    # And the journal re-derivation agrees with the second anchor.
+    verified = verify_journal_against_anchor(
+        journal, bytes.fromhex(second["payload_hex"]), manifests, public_key
+    )
+    assert verified["anchored_release_seq"] == 7
     journal = tmp_path / "audit.jsonl"
     key = _make_key()
     manifests = []

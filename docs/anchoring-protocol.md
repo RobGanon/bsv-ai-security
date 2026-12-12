@@ -72,8 +72,19 @@ Per anchor interval, the publisher commits to:
   sequence range covered. `start_seq` MUST equal previous anchor's
   `end_seq + 1`; the genesis anchor starts at 1.
 - `release_seq` (4 bytes, big-endian uint32): the highest manifest
-  `release_seq` accepted during the interval (0 if none). This is the
-  durable rollback checkpoint.
+  `release_seq` accepted in the journal up to `end_seq` (0 if none).
+  This is the durable rollback checkpoint as of the end of the
+  interval — cumulative, not interval-scoped: an interval with no new
+  acceptance re-commits the highest acceptance from all earlier
+  intervals, so per-anchor values are non-decreasing across the chain
+  (enforced by `verify_anchor_chain`). A verifier re-derives it as
+  `max(release_seq)` over bound `manifest_accepted` events with
+  `seq <= end_seq`. (Finding A24: an earlier draft of this section said
+  "accepted during the interval", which reads as interval-scoped and
+  disagrees with the code; the cumulative definition here is the
+  implemented one, and the checkpoint cache and chain verifier depend
+  on it — an interval-scoped value would drop to 0 after any
+  acceptance-free interval and be rejected as a checkpoint rewind.)
 - `prev_txid` (32 bytes): txid of the previous anchor transaction
   (all zeros for the genesis anchor). Chains anchors on-chain.
 

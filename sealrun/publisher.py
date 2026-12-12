@@ -382,6 +382,14 @@ def _validate_record(record: Any) -> dict:
         raise PublisherError(
             "anchor record store is corrupt: created_at must be a finite number"
         )
+    # bool is a subclass of int, so True == 1 would otherwise pass both
+    # the isinstance check above and the payload cross-check below.
+    for field in ("start_seq", "end_seq", "release_seq"):
+        if isinstance(record[field], bool):
+            raise PublisherError(
+                f"anchor record store is corrupt: {field} must be an integer, "
+                "not a bool"
+            )
     try:
         fields = decode_anchor_payload(bytes.fromhex(record["payload_hex"]))
     except (ValueError, VerificationError) as exc:

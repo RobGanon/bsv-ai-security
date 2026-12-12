@@ -23,6 +23,7 @@ from sealrun.publisher import (
     Publisher,
     PublisherConfig,
     PublisherError,
+    _validate_record,
 )
 
 
@@ -181,6 +182,27 @@ def test_corrupt_record_store_fails_closed(tmp_path):
     (tmp_path / "anchors.json").write_text("{not json", encoding="utf-8")
     with pytest.raises(PublisherError, match="unreadable|corrupt"):
         Publisher(_config(tmp_path)).build_checkpoint("scheduled")
+
+
+def test_validate_record_rejects_bool_seq_fields(tmp_path):
+    # A33: bool is a subclass of int, so True == 1 slips past both the
+    # isinstance check and the payload cross-check. A bool must never
+    # pass as a sequence number.
+    journal = tmp_path / "audit.jsonl"
+    key = PrivKey.generate()
+    manifests_dir = tmp_path / "manifests"
+    publisher = Publisher(
+        _config(tmp_path, manifests_dir=manifests_dir,
+                public_key=key.pubkey_compressed())
+    )
+    _accept_to_dir(journal, key, manifests_dir, 1, "r-1")
+    record = publisher.on_release_accepted()
+    assert (record["start_seq"], record["end_seq"], record["release_seq"]) == (1, 1, 1)
+    for field in ("start_seq", "end_seq", "release_seq"):
+        mutated = dict(record)
+        mutated[field] = True
+        with pytest.raises(PublisherError, match="corrupt"):
+            _validate_record(mutated)
 
 
 # --- checkpoint basics + dedupe ---

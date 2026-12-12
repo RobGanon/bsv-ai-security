@@ -491,7 +491,8 @@ def apply_beef_inclusion(result: dict, verifier: BeefVerifier, beef: Beef) -> di
     but does NOT count as block inclusion — ancestry means ancestry
     + amount conservation only, not signature verification and not
     block inclusion. Likewise, a failing unrelated tx in the envelope
-    fails the whole inclusion check, fail-closed.
+    fails the whole inclusion check, fail-closed. The aggregate
+    top-level ``verified`` is folded with the BEEF outcome (A15).
     """
     if not isinstance(beef, Beef):
         raise ValueError("beef must be a Beef")
@@ -555,6 +556,8 @@ def apply_beef_inclusion(result: dict, verifier: BeefVerifier, beef: Beef) -> di
         return {
             **result,
             "chain": chain,
+            # A15: fold the BEEF check into the aggregate `verified`.
+            "verified": bool(result.get("verified", True)) and all_verified,
             "beef_inclusion_verified": all_verified,
         }
     merged = []
@@ -572,5 +575,7 @@ def apply_beef_inclusion(result: dict, verifier: BeefVerifier, beef: Beef) -> di
     return {
         **result,
         "anchors": merged,
+        # A15: fold the BEEF check into the aggregate `verified`.
+        "verified": bool(result.get("verified", True)) and all_verified,
         "beef_inclusion_verified": all_verified,
     }

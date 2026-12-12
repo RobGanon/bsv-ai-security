@@ -210,6 +210,10 @@ def evaluate_anchor_acceptance(
     if isinstance(anchor_count, bool) or not isinstance(anchor_count, int):
         anchor_count = 0
 
+    # chain["verified"] is anchor-chain continuity ONLY (see
+    # verify_journal_against_anchor_chain): each applied check is a
+    # separate conjunct below, so a failed check must not also flip
+    # this predicate or its "continuity is not verified" reason.
     chain_verified = bool(chain.get("verified", result.get("verified")))
     payload_binding = bool(result.get("payload_binding_verified")) and (
         _all_verified(summaries, "payload_binding_verified")

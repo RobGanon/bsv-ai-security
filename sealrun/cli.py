@@ -294,6 +294,17 @@ _SETUP_PROGRESS_STAGES = (
     (7, "First verified launch", ""),
 )
 
+# Stage 8 (guided anchoring flow): paths for the real manifest signing
+# key and manifest. They deliberately differ from the demo defaults
+# (keys/private.wif, keys/public.pub, state/manifest.json) so the real
+# keypair and manifest never collide with — or silently replace — the
+# demo ones. The demo keys are archived when Stage 8 starts, never
+# promoted; the demo manifest is left untouched at state/manifest.json.
+_STAGE8_PRIVATE_KEY = Path("keys/real-private.wif")
+_STAGE8_PUBLIC_KEY = Path("keys/real-public.pub")
+_STAGE8_MANIFEST = Path("state/manifest.real.json")
+_STAGE8_SIGNED_MANIFEST = Path("state/manifest.real.signed.json")
+
 
 def _setup_progress_header() -> None:
     """Print the setup checklist once, before the first stage runs."""
@@ -320,7 +331,13 @@ def _setup_progress_failed(stage: str, detail: str) -> None:
 
 
 def _setup_manual_signing(
-    manifest_path: Path, signed_manifest_path: Path, private_key_path: Path
+    manifest_path: Path,
+    signed_manifest_path: Path,
+    private_key_path: Path,
+    *,
+    heading: str = "Stage 5 — Manual manifest signing",
+    progress_number: int = 5,
+    progress_name: str = "Manual signing",
 ) -> int:
     try:
         manifest_text = manifest_path.read_text(encoding="utf-8")
@@ -329,7 +346,7 @@ def _setup_manual_signing(
         print(f"ERROR: cannot review unsigned manifest: {exc}", file=sys.stderr)
         return 1
 
-    print("\nStage 5 — Manual manifest signing")
+    print(f"\n{heading}")
     print("Review the unsigned manifest. This exact payload will be signed:")
     print(manifest_text, end="" if manifest_text.endswith("\n") else "\n")
     print("Stage 5 will not run the signing command or access the private key.")
@@ -374,8 +391,8 @@ def _setup_manual_signing(
     print("Run this existing SealRun command manually:")
     print(" ".join(shlex.quote(part) for part in command))
     _setup_progress_waiting(
-        5,
-        "Manual signing",
+        progress_number,
+        progress_name,
         "run the signing command in a second terminal, then answer yes here",
     )
     if not _confirm_setup(
@@ -430,9 +447,18 @@ def _setup_verify(
     signed_manifest_path: Path,
     root: Path,
     public_key_path: Path,
-    report: dict | None = None,
+    status: dict | None = None,
+    *,
+    heading: str = "Stage 6",
 ) -> dict | None:
-    print("\nStage 6 — Mandatory manifest verification")
+    """Mandatory manifest verification gate.
+
+    ``status`` is the report section the outcome is recorded in
+    (``report["stage6"]`` for Stage 6, the Stage 8 verification section
+    for Stage 8); None records nothing. Returns the verified envelope,
+    or None when verification fails — there is no continue-anyway path.
+    """
+    print(f"\n{heading} — Mandatory manifest verification")
     try:
         envelope = _read_json(signed_manifest_path)
         if not isinstance(envelope, dict):
@@ -441,11 +467,9 @@ def _setup_verify(
             root, envelope, load_public_key(public_key_path)
         )
     except (OSError, VerificationError, ValueError) as exc:
-        if report is not None:
-            report["stage6"] = {
-                "status": "failed",
-                "detail": str(exc),
-            }
+        if status is not None:
+            status.clear()
+            status.update({"status": "failed", "detail": str(exc)})
         print(
             f"ERROR: mandatory verification failed: {exc}",
             file=sys.stderr,
@@ -457,11 +481,11 @@ def _setup_verify(
         )
         return None
 
-    if report is not None:
-        report["stage6"] = {
-            "status": "verified",
-            "artifact_count": len(artifacts),
-        }
+    if status is not None:
+        status.clear()
+        status.update(
+            {"status": "verified", "artifact_count": len(artifacts)}
+        )
     print(f"VERIFIED: {len(artifacts)} artifact(s): " + ", ".join(artifacts))
     return envelope
 
@@ -562,8 +586,8 @@ def _assert_root_owned_journal_directory(path: Path, role: str) -> None:
         )
 
 
-def _journal_archive_name(journal: Path, now: datetime | None = None) -> Path:
-    """Timestamped backup name for an existing journal.
+def _timestamped_backup_name(path: Path, now: datetime | None = None) -> Path:
+    """Timestamped backup name for an existing file.
 
     ``journal.jsonl.2026-12-06-203015-backup``; if that name is already
     taken, ``-2``, ``-3`` ... are appended so an archive never overwrites
@@ -571,17 +595,48 @@ def _journal_archive_name(journal: Path, now: datetime | None = None) -> Path:
     collision.
     """
     stamp = (now or datetime.now()).strftime("%Y-%m-%d-%H%M%S")
-    candidate = journal.with_name(f"{journal.name}.{stamp}-backup")
+    candidate = path.with_name(f"{path.name}.{stamp}-backup")
     if not os.path.lexists(candidate):
         return candidate
     suffix = 2
     while True:
-        candidate = journal.with_name(
-            f"{journal.name}.{stamp}-backup-{suffix}"
-        )
+        candidate = path.with_name(f"{path.name}.{stamp}-backup-{suffix}")
         if not os.path.lexists(candidate):
             return candidate
         suffix += 1
+
+
+def _journal_archive_name(journal: Path, now: datetime | None = None) -> Path:
+    """Timestamped backup name for an existing journal (see
+    :func:`_timestamped_backup_name`)."""
+    return _timestamped_backup_name(journal, now=now)
+
+
+def _archive_existing_file(
+    path: Path, *, label: str, now: datetime | None = None
+) -> Path:
+    """Move an existing file aside to a timestamped backup.
+
+    A rename within the same directory, so the old bytes are preserved
+    untouched and the move is atomic. Only a regular file is archived;
+    anything else at the path is refused, never moved. Raises
+    VerificationError (fail closed) if the move cannot be done. The
+    backup never overwrites an earlier one.
+    """
+    if path.is_symlink() or not path.is_file():
+        raise VerificationError(
+            f"existing {label} at {path} is not a regular file; "
+            "refusing to move it aside"
+        )
+    backup = _timestamped_backup_name(path, now=now)
+    try:
+        os.rename(path, backup)
+    except OSError as exc:
+        raise VerificationError(
+            f"cannot archive existing {label} {path} to {backup}: {exc}"
+        ) from exc
+    print(f"Archived the existing {label} to {backup}")
+    return backup
 
 
 def _archive_existing_journal(journal: Path, *, now: datetime | None = None) -> Path:
@@ -592,27 +647,14 @@ def _archive_existing_journal(journal: Path, *, now: datetime | None = None) -> 
     anything else at the journal path is refused, never moved. Raises
     VerificationError (fail closed) if the move cannot be done.
     """
-    if journal.is_symlink() or not journal.is_file():
-        raise VerificationError(
-            f"existing journal at {journal} is not a regular file; "
-            "refusing to move it aside"
-        )
-    backup = _journal_archive_name(journal, now=now)
-    try:
-        os.rename(journal, backup)
-    except OSError as exc:
-        raise VerificationError(
-            f"cannot archive existing journal {journal} to {backup}: {exc}"
-        ) from exc
-    print(f"Archived the existing journal to {backup}")
-    return backup
+    return _archive_existing_file(journal, label="journal", now=now)
 
 
-def _choose_existing_journal(journal: Path) -> str | None:
+def _choose_existing_journal(journal: Path, *, stage: str = "Stage 7") -> str | None:
     """Offer archive-and-continue / stop when a journal already exists.
 
     Returns "archive" or None (stop). The existing journal is the record
-    of an earlier run; Stage 7 needs a fresh journal for this run and
+    of an earlier run; the stage needs a fresh journal for this run and
     never adds to or overwrites the old one, so the only way forward is
     to move the old journal aside (its bytes are preserved untouched in
     the backup) and start fresh. There is no continue/append choice:
@@ -621,7 +663,7 @@ def _choose_existing_journal(journal: Path) -> str | None:
     """
     print(f"An earlier run already left a journal at {journal}.")
     print(
-        "Stage 7 needs a fresh journal for this run; it will not add "
+        f"{stage} needs a fresh journal for this run; it will not add "
         "to the old one."
     )
     print("1) Archive the old journal (kept, never deleted) and start a fresh one")
@@ -643,6 +685,7 @@ def _setup_journal_path(
     report: dict | None = None,
     *,
     on_existing: Callable[[Path], str | None] | None = None,
+    journal_key: str = "journal",
 ) -> Path:
     """Prepare the isolated Stage 7 journal path.
 
@@ -652,6 +695,7 @@ def _setup_journal_path(
     ``_choose_existing_journal`` as ``on_existing``: choosing "archive"
     moves the old journal aside to a timestamped backup and the fresh
     journal proceeds; choosing stop refuses exactly as the default.
+    ``journal_key`` names the report section the path is recorded in.
     """
     try:
         root_home = Path(pwd.getpwuid(0).pw_dir)
@@ -680,7 +724,7 @@ def _setup_journal_path(
 
     journal = directory / "journal.jsonl"
     if report is not None:
-        report["journal"]["path"] = journal
+        report[journal_key]["path"] = journal
     if os.path.lexists(journal):
         if on_existing is not None and on_existing(journal) == "archive":
             _archive_existing_journal(journal)
@@ -703,20 +747,35 @@ def _setup_after_verification(
     child_uid: int,
     child_gid: int,
     report: dict | None = None,
+    stage_number: int = 7,
+    stage_name: str = "First verified v2 launch",
+    stage_key: str = "stage7",
+    journal_key: str = "journal",
+    command_name: str = "demo command",
+    launch_prompt: str = "Run the first verified launch now? [y/N]: ",
 ) -> int:
-    print("\nStage 7 — First verified v2 launch")
+    """Run the first verified v2 launch for a stage.
+
+    ``report`` is the dict holding the ``stage_key`` and ``journal_key``
+    sections (the whole wizard report for Stage 7, the Stage 8 section
+    for Stage 8). Defaults describe the Stage 7 demo launch; Stage 8
+    passes its own number, name, keys, and command wording. The launch
+    itself is identical: the verified envelope is handed to launch()
+    in memory, mode="v2", sealed by default, against a fresh journal.
+    """
+    print(f"\nStage {stage_number} — {stage_name}")
     if report is not None:
-        report["stage7"] = {
+        report[stage_key] = {
             "status": "not run",
             "detail": "launch approval has not been given",
         }
     print(
-        f"The demo command will run as uid={child_uid}, gid={child_gid}; "
+        f"The {command_name} will run as uid={child_uid}, gid={child_gid}; "
         "the launcher remains privileged and drops the child before exec."
     )
-    if not _confirm_setup("Run the first verified launch now? [y/N]: "):
+    if not _confirm_setup(launch_prompt):
         if report is not None:
-            report["stage7"] = {
+            report[stage_key] = {
                 "status": "not run",
                 "detail": "first launch was not approved",
             }
@@ -731,10 +790,15 @@ def _setup_after_verification(
             raise VerificationError("verified manifest has no payload object")
         release_seq = validate_checkpoint_seq(payload.get("release_seq"))
         journal = _setup_journal_path(
-            child_uid, report=report, on_existing=_choose_existing_journal
+            child_uid,
+            report=report,
+            on_existing=lambda path: _choose_existing_journal(
+                path, stage=f"Stage {stage_number}"
+            ),
+            journal_key=journal_key,
         )
         if report is not None:
-            report["journal"]["path"] = journal
+            report[journal_key]["path"] = journal
         public_key = load_public_key(public_key_path)
         demo_command = (
             "import os\n"
@@ -763,47 +827,53 @@ def _setup_after_verification(
                 f" (child uid={child_uid}, gid={child_gid}, journal={journal})"
             )
         if report is not None:
-            report["stage7"] = {
+            report[stage_key] = {
                 "status": "failed",
                 "detail": detail,
             }
-            if journal is not None and report["journal"]["status"] != (
+            if journal is not None and report[journal_key]["status"] != (
                 "already existed and was refused"
             ):
-                report["journal"]["status"] = (
+                report[journal_key]["status"] = (
                     "seed status unknown after launch failure"
                     if launch_called
                     else "not seeded; launch did not run"
                 )
-        print(f"ERROR: Stage 7 first launch failed: {exc}", file=sys.stderr)
+        print(
+            f"ERROR: Stage {stage_number} first launch failed: {exc}",
+            file=sys.stderr,
+        )
         print("Setup stopped; no continue-anyway path is available.", file=sys.stderr)
         return 1
 
     if result != 0:
         if report is not None:
-            report["stage7"] = {
+            report[stage_key] = {
                 "status": "launched",
                 "uid": child_uid,
                 "gid": child_gid,
                 "journal": journal,
-                "detail": f"demo command exited with status {result}",
+                "detail": f"{command_name} exited with status {result}",
             }
-            report["journal"]["status"] = "seeded checkpoint 0"
+            report[journal_key]["status"] = "seeded checkpoint 0"
         print(
-            f"ERROR: Stage 7 demo command exited with status {result}. "
-            "Setup stopped.",
+            f"ERROR: Stage {stage_number} {command_name} exited with status "
+            f"{result}. Setup stopped.",
             file=sys.stderr,
         )
         return 1
     if report is not None:
-        report["stage7"] = {
+        report[stage_key] = {
             "status": "launched",
             "uid": child_uid,
             "gid": child_gid,
             "journal": journal,
         }
-        report["journal"]["status"] = "seeded checkpoint 0"
-    print("Stage 7 complete: the verified artifacts were read through their descriptors.")
+        report[journal_key]["status"] = "seeded checkpoint 0"
+    print(
+        f"Stage {stage_number} complete: the verified artifacts were read "
+        "through their descriptors."
+    )
     return 0
 
 
@@ -835,6 +905,13 @@ def _setup_elevated_launch(
     child_uid: int,
     child_gid: int,
     report: dict | None = None,
+    manifest_path: Path | None = None,
+    stage_number: int = 7,
+    stage_name: str = "First verified v2 launch",
+    stage_key: str = "stage7",
+    journal_key: str = "journal",
+    command_name: str = "demo command",
+    launch_prompt: str = "Run the first verified launch now? [y/N]: ",
 ) -> int:
     """Run Stage 7 under sudo; Stages 1-6 stay unprivileged.
 
@@ -843,17 +920,24 @@ def _setup_elevated_launch(
     as the given uid/gid. This function only maps its exit status into
     the wizard report: 0 launched, 2 first launch not approved, anything
     else failed. The launch output — including the sudo prompt — goes
-    straight to the terminal, so the user sees it live.
+    straight to the terminal, so the user sees it live. Defaults
+    describe the Stage 7 demo launch; Stage 8 passes its own manifest
+    path, stage number/name, and report keys. ``report`` is the dict
+    holding the ``stage_key`` and ``journal_key`` sections (the whole
+    wizard report for Stage 7, the Stage 8 section for Stage 8).
     """
     journal = _setup_journal_path_for_report()
     if report is not None:
-        report["stage7"] = {
+        report[stage_key] = {
             "status": "not run",
             "detail": "privileged launch has not run",
         }
         if journal is not None:
-            report["journal"]["path"] = journal
-    manifest_path = Path("state/manifest.signed.json").resolve()
+            report[journal_key]["path"] = journal
+    if manifest_path is None:
+        manifest_path = Path("state/manifest.signed.json").resolve()
+    else:
+        manifest_path = Path(manifest_path).resolve()
     argv = [
         "sudo",
         sys.executable,
@@ -870,51 +954,71 @@ def _setup_elevated_launch(
         str(child_uid),
         "--gid",
         str(child_gid),
+        "--stage-number",
+        str(stage_number),
+        "--stage-name",
+        stage_name,
+        "--command-name",
+        command_name,
+        "--launch-prompt",
+        launch_prompt,
     ]
-    print("Stage 7 needs privilege for the launch only; elevating with sudo.")
+    print(
+        f"Stage {stage_number} needs privilege for the launch only; "
+        "elevating with sudo."
+    )
     print(" ".join(shlex.quote(part) for part in argv))
     try:
         completed = _run_privileged_setup_launch(argv)
     except OSError as exc:
         if report is not None:
-            report["stage7"] = {
+            report[stage_key] = {
                 "status": "failed",
-                "detail": f"could not run sudo for the Stage 7 launch: {exc}",
+                "detail": (
+                    f"could not run sudo for the Stage {stage_number} "
+                    f"launch: {exc}"
+                ),
             }
-        print(f"ERROR: Stage 7 launch could not start: {exc}", file=sys.stderr)
+        print(
+            f"ERROR: Stage {stage_number} launch could not start: {exc}",
+            file=sys.stderr,
+        )
         return 1
     if completed.returncode == 0:
         if report is not None:
-            report["stage7"] = {
+            report[stage_key] = {
                 "status": "launched",
                 "uid": child_uid,
                 "gid": child_gid,
                 "journal": journal,
             }
-            report["journal"]["status"] = "seeded checkpoint 0"
-        print("Stage 7 complete: the verified artifacts were read through their descriptors.")
+            report[journal_key]["status"] = "seeded checkpoint 0"
+        print(
+            f"Stage {stage_number} complete: the verified artifacts were "
+            "read through their descriptors."
+        )
         return 0
     if completed.returncode == 2:
         if report is not None:
-            report["stage7"] = {
+            report[stage_key] = {
                 "status": "not run",
                 "detail": "first launch was not approved",
             }
         print("Setup stopped: the first launch was not approved.", file=sys.stderr)
         return 1
     if report is not None:
-        report["stage7"] = {
+        report[stage_key] = {
             "status": "failed",
             "detail": (
-                "privileged Stage 7 launch failed "
+                f"privileged Stage {stage_number} launch failed "
                 f"(exit status {completed.returncode}); see the launch "
                 "output above"
             ),
         }
         if journal is not None:
-            report["journal"]["status"] = "seed status unknown after launch failure"
+            report[journal_key]["status"] = "seed status unknown after launch failure"
     print(
-        "ERROR: Stage 7 privileged launch failed "
+        f"ERROR: Stage {stage_number} privileged launch failed "
         f"(exit status {completed.returncode}). Setup stopped; no "
         "continue-anyway path is available.",
         file=sys.stderr,
@@ -953,9 +1057,16 @@ def _setup_launch(args) -> int:
             child_uid=args.uid,
             child_gid=args.gid,
             report=report,
+            stage_number=args.stage_number,
+            stage_name=args.stage_name,
+            command_name=args.command_name,
+            launch_prompt=args.launch_prompt,
         )
     except Exception as exc:  # noqa: BLE001 - privileged step must fail closed
-        print(f"ERROR: Stage 7 launch failed: {exc}", file=sys.stderr)
+        print(
+            f"ERROR: Stage {args.stage_number} launch failed: {exc}",
+            file=sys.stderr,
+        )
         return 1
     if result == 0:
         return 0
@@ -1273,13 +1384,42 @@ def _setup_self_check_report(report: dict) -> None:
     else:
         print(f"Stage 7: {stage7['status'].upper()} — {stage7['detail']}")
 
+    stage8 = report.get("stage8")
+    if stage8 is not None and stage8.get("status") not in (None, "not run"):
+        status = str(stage8["status"]).upper()
+        detail = stage8.get("detail") or ""
+        if (
+            stage8.get("public_key_hex") is not None
+            and stage8.get("public_key_sha256") is not None
+        ):
+            print(
+                f"Stage 8: {status} — {detail}; real public key "
+                f"{stage8['public_key_hex']}; SHA-256 "
+                f"{stage8['public_key_sha256']}"
+            )
+        else:
+            print(f"Stage 8: {status} — {detail}; real keypair NOT GENERATED")
+        journal8 = stage8.get("journal") or {}
+        if journal8.get("path") is not None:
+            print(
+                f"Stage 8 journal: {journal8['path']} — "
+                f"{journal8.get('status')}"
+            )
+        if stage8.get("demo_keys_archived"):
+            print(
+                "Stage 8 demo keys archived: "
+                + ", ".join(
+                    str(path) for path in stage8["demo_keys_archived"]
+                )
+            )
+
     print("Anchoring: NOT PERFORMED — it is not built yet")
     journal = report["journal"]
     path = journal["path"] if journal["path"] is not None else "not created"
     print(f"Journal: {path} — {journal['status']}")
 
 
-def _choose_existing_keys() -> str | None:
+def _choose_existing_keys(*, kind: str = "demo") -> str | None:
     """Offer reuse / overwrite / stop when both key files already exist.
 
     Returns "reuse", "overwrite", or None (stop). Mirrors the Stage 3
@@ -1289,7 +1429,7 @@ def _choose_existing_keys() -> str | None:
     confirmation below.
     """
     print("1) Reuse the existing keypair and continue")
-    print("2) Overwrite and generate a new demo keypair")
+    print(f"2) Overwrite and generate a new {kind} keypair")
     print("q) Stop setup")
     while True:
         try:
@@ -1375,6 +1515,399 @@ def _choose_existing_manifest(manifest_path, manifest, reusable) -> str | None:
         if choice in {"q", "quit"}:
             return None
         print(hint)
+
+
+def _setup_stage8(
+    args,
+    report: dict,
+    stop,
+    *,
+    root: Path,
+    artifacts: list[Path],
+    child_uid: int,
+    child_gid: int,
+) -> int:
+    """Stage 8 — real manifest signing key (guided anchoring flow).
+
+    Runs after the Stage 7 demo launch, only when the user chooses to
+    continue at the fork. Generates a fresh real keypair on this
+    machine, confirms the user recorded its backup location, re-seals
+    the same artifacts under a real manifest signed with that key, and
+    runs the first real verified launch. The demo keys are archived
+    (never promoted, never deleted) when the stage starts and the demo
+    journal is archived by the launch's journal handling; the demo
+    manifest is left untouched at state/manifest.json. The real manifest
+    re-seals the demo run's release identity (same release_id and
+    release_seq) for the same artifacts — only the signing key changes.
+    Every stop is fail-closed and resumable by re-running setup: the
+    real keypair and real manifest are reused from disk on the next run
+    instead of being regenerated. No type-it-back backup confirmation:
+    that is still an open design question, so the stage asks only for a
+    confirmation that the backup location was recorded.
+    """
+    report["current_stage"] = "Stage 8 — real manifest signing key"
+    print("\nThat was a demo with throwaway keys. Set up your real keys now?")
+    print("[1] Yes, continue")
+    print("[2] Stop here (demo only)")
+    while True:
+        try:
+            choice = input("Choose [1/2]: ").strip().lower()
+        except EOFError:
+            return 0
+        if choice in {"1", "yes", "y", "continue"}:
+            break
+        if choice in {"2", "no", "n", "q", "quit", "stop"}:
+            return 0
+        print("Choose 1 or 2.")
+
+    stage8 = report["stage8"]
+    stage8["status"] = "in progress"
+
+    def stop8(detail: str, code: int = 1) -> int:
+        stage8["status"] = "stopped"
+        stage8["detail"] = detail
+        return stop("Stage 8 — real manifest signing key", detail, code)
+
+    _setup_progress_start(8, "Real manifest signing key")
+    print("\nStage 8 — Real manifest signing key")
+
+    # The demo keys are discarded, never promoted: archive them (kept,
+    # never deleted) before the real keypair is generated. A missing demo
+    # key file has nothing to archive; anything that cannot be archived
+    # stops the stage fail-closed.
+    for path, label in (
+        (args.private_key, "demo private key"),
+        (args.public_key, "demo public key"),
+    ):
+        if not os.path.lexists(path):
+            print(f"Demo key not found at {path}; nothing to archive.")
+            continue
+        try:
+            backup = _archive_existing_file(path, label=label)
+        except VerificationError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return stop8(str(exc))
+        stage8["demo_keys_archived"].append(backup)
+
+    # --- Real keypair (reuse / overwrite / stop, mirroring Stage 2) ---
+    real_private = _STAGE8_PRIVATE_KEY
+    real_public = _STAGE8_PUBLIC_KEY
+    existing_paths = [
+        path for path in (real_private, real_public) if os.path.lexists(path)
+    ]
+    reuse_keys = False
+    if existing_paths:
+        stage8["keys_status"] = "pre-existing"
+        try:
+            stage8["private_mode"] = stat.S_IMODE(real_private.stat().st_mode)
+        except OSError:
+            pass
+        print(
+            "Existing real key file(s) found: "
+            + ", ".join(str(path) for path in existing_paths)
+        )
+        if len(existing_paths) == 2:
+            choice = _choose_existing_keys(kind="real")
+            if choice is None:
+                print(
+                    "Setup stopped: existing real key files were not changed.",
+                    file=sys.stderr,
+                )
+                return stop8("existing real key overwrite was declined")
+            if choice == "reuse":
+                reuse_keys = True
+            else:
+                # Overwrite is approved, but the old real keypair is
+                # never destroyed outright: archive it first.
+                try:
+                    for path, label in (
+                        (real_private, "real private key"),
+                        (real_public, "real public key"),
+                    ):
+                        _archive_existing_file(path, label=label)
+                except VerificationError as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                    return stop8(str(exc))
+        elif not _confirm_setup(
+            "Overwrite existing real key file(s) and generate a new real "
+            "keypair? [y/N]: "
+        ):
+            print(
+                "Setup stopped: existing real key files were not changed.",
+                file=sys.stderr,
+            )
+            return stop8("existing real key overwrite was declined")
+        else:
+            try:
+                for path in existing_paths:
+                    label = (
+                        "real private key"
+                        if path == real_private
+                        else "real public key"
+                    )
+                    _archive_existing_file(path, label=label)
+            except VerificationError as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                return stop8(str(exc))
+
+    if reuse_keys:
+        try:
+            public_key = load_public_key(real_public)
+            private_key = load_private_key(real_private)
+            if private_key.pubkey_compressed() != public_key:
+                raise VerificationError(
+                    "existing public and private keys do not match"
+                )
+            private_mode = stat.S_IMODE(real_private.stat().st_mode)
+        except (OSError, ValueError) as exc:
+            print(
+                f"ERROR: existing real keypair could not be reused: {exc}",
+                file=sys.stderr,
+            )
+            return stop8(
+                f"existing real keypair could not be reused: {exc}"
+            )
+        stage8["keys_status"] = "reused"
+    else:
+        try:
+            generate_keypair(real_private, real_public)
+            stage8["keys_status"] = "newly generated"
+            public_key = load_public_key(real_public)
+            private_key = load_private_key(real_private)
+            if private_key.pubkey_compressed() != public_key:
+                raise VerificationError(
+                    "generated public and private keys do not match"
+                )
+            private_mode = stat.S_IMODE(real_private.stat().st_mode)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return stop8(str(exc))
+    stage8.update(
+        {
+            "private_mode": private_mode,
+            "public_key_hex": public_key.hex(),
+            "public_key_sha256": hashlib.sha256(public_key).hexdigest(),
+        }
+    )
+    if reuse_keys:
+        print(
+            f"Reusing existing real keypair. Private key: {real_private} "
+            f"(mode {private_mode:04o})"
+        )
+    else:
+        print(
+            f"Real keypair generated. Private key: {real_private} "
+            f"(mode {private_mode:04o})"
+        )
+    print(f"Public key: {public_key.hex()}")
+    print("Key info: secp256k1; compressed 33-byte public key; testnet WIF encoding.")
+    print(f"Public key SHA-256: {hashlib.sha256(public_key).hexdigest()}")
+
+    # --- Backup-location confirmation (no type-it-back: open question 2) ---
+    print(
+        f"The real private key lives at {real_private} (mode "
+        f"{private_mode:04o}). SealRun cannot recover it for you: record "
+        "where it is backed up before continuing."
+    )
+    if not _confirm_setup(
+        "Have you recorded the backup location for the real private key? "
+        "[y/N]: "
+    ):
+        print(
+            "Setup stopped: the real key backup location was not "
+            "confirmed.",
+            file=sys.stderr,
+        )
+        return stop8("real key backup location was not confirmed")
+
+    # --- Artifact list: same artifacts, unless the user adjusts them ---
+    print("\nThe real manifest will seal the same artifacts the demo used:")
+    for artifact in artifacts:
+        print(f"- {artifact}")
+    if not _confirm_setup(
+        "Keep the same artifacts for the real manifest? [y/N]: "
+    ):
+        adjusted = _collect_user_artifacts()
+        if adjusted is None:
+            print(
+                "Setup stopped: no valid artifacts were provided.",
+                file=sys.stderr,
+            )
+            return stop8("no valid artifacts were provided")
+        print("\nArtifacts to seal:")
+        for artifact in adjusted:
+            print(f"- {artifact}")
+        if not _confirm_setup("Continue with this artifact list? [y/N]: "):
+            print(
+                "Setup stopped: the artifact list was not confirmed.",
+                file=sys.stderr,
+            )
+            return stop8("artifact list was not confirmed")
+        artifacts = adjusted
+        try:
+            root = Path(
+                os.path.commonpath(
+                    [os.fspath(path.parent) for path in artifacts]
+                )
+            )
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: manifest creation failed: {exc}", file=sys.stderr)
+            return stop8(f"manifest creation failed: {exc}")
+    stage8["artifacts"] = [artifact.name for artifact in artifacts]
+
+    # --- Real manifest: same release identity as the demo (a re-seal) ---
+    release_id = report["manifest"]["release_id"]
+    release_seq = report["manifest"]["release_seq"]
+    stage8["release_id"] = release_id
+    stage8["release_seq"] = release_seq
+    real_manifest_path = _STAGE8_MANIFEST
+    real_signed_path = _STAGE8_SIGNED_MANIFEST
+    manifest = None
+    manifest_json = None
+    reuse_manifest = False
+    regenerate = False
+    if os.path.lexists(real_manifest_path):
+        existing_manifest = None
+        try:
+            existing_manifest = _read_json(real_manifest_path)
+        except (OSError, VerificationError):
+            existing_manifest = None
+        reusable = (
+            existing_manifest is not None
+            and _manifest_matches_selection(
+                existing_manifest, root, artifacts
+            )
+        )
+        choice = _choose_existing_manifest(
+            real_manifest_path, existing_manifest, reusable
+        )
+        if choice is None:
+            print(
+                f"Setup stopped: real manifest file already exists: "
+                f"{real_manifest_path}; not reused or regenerated.",
+                file=sys.stderr,
+            )
+            return stop8(
+                f"real manifest file already exists: {real_manifest_path}"
+            )
+        if choice == "reuse":
+            reuse_manifest = True
+            manifest = existing_manifest
+            manifest_json = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
+            stage8["manifest_created"] = False
+        else:
+            regenerate = True
+    if not reuse_manifest:
+        try:
+            relative_paths = [
+                path.relative_to(root).as_posix() for path in artifacts
+            ]
+            manifest = create_manifest(
+                root, relative_paths, release_id, release_seq
+            )
+            if regenerate:
+                real_manifest_path.unlink()
+            manifest_json = _write_json_new(real_manifest_path, manifest)
+        except (OSError, ValueError) as exc:
+            print(f"ERROR: real manifest creation failed: {exc}", file=sys.stderr)
+            return stop8(f"real manifest creation failed: {exc}")
+        stage8["manifest_created"] = True
+    if reuse_manifest:
+        print(f"Reusing existing real manifest: {real_manifest_path}")
+    else:
+        print(f"Real manifest written: {real_manifest_path}")
+    print(
+        "Public key for later verification (out of band; not embedded in "
+        f"the signed manifest): {public_key.hex()}"
+    )
+    print("Unsigned real manifest contents (the exact payload Stage 8 will sign):")
+    print(manifest_json, end="")
+
+    # --- Manual signing with the real key (same flow as Stage 5) ---
+    signing_result = _setup_manual_signing(
+        real_manifest_path,
+        real_signed_path,
+        real_private,
+        heading="Stage 8 — Manual signing of the real manifest",
+        progress_number=8,
+        progress_name="Real manifest signing key",
+    )
+    if signing_result != 0:
+        stage8["signing_detail"] = (
+            "not produced/refreshed or not confirmed; the wizard did not sign"
+        )
+        return stop8(
+            "real manifest signing was refused or failed",
+            signing_result,
+        )
+    stage8["signing_detail"] = (
+        "produced/refreshed and confirmed this run by the manual command; "
+        "the wizard did not sign"
+    )
+
+    # --- Mandatory verification (same gate as Stage 6) ---
+    verified_manifest = _setup_verify(
+        real_signed_path,
+        root,
+        real_public,
+        stage8["verification"],
+        heading="Stage 8",
+    )
+    if verified_manifest is None:
+        return stop8(
+            "real manifest verification failed: "
+            + stage8["verification"]["detail"]
+        )
+
+    # --- First real verified launch (same pattern as Stage 7) ---
+    if os.geteuid() == 0:
+        launch_result = _setup_after_verification(
+            verified_manifest,
+            root=root,
+            public_key_path=real_public,
+            child_uid=child_uid,
+            child_gid=child_gid,
+            report=stage8,
+            stage_number=8,
+            stage_name="First real verified launch",
+            stage_key="launch",
+            journal_key="journal",
+            command_name="first real launch command",
+            launch_prompt="Run the first real verified launch now? [y/N]: ",
+        )
+    else:
+        launch_result = _setup_elevated_launch(
+            verified_manifest,
+            root=root,
+            public_key_path=real_public,
+            child_uid=child_uid,
+            child_gid=child_gid,
+            report=stage8,
+            manifest_path=real_signed_path,
+            stage_number=8,
+            stage_name="First real verified launch",
+            stage_key="launch",
+            journal_key="journal",
+            command_name="first real launch command",
+            launch_prompt="Run the first real verified launch now? [y/N]: ",
+        )
+    if launch_result != 0:
+        return stop8(
+            "real first launch failed: " + stage8["launch"]["detail"],
+            launch_result,
+        )
+    _setup_progress_done(
+        8,
+        "Real manifest signing key",
+        "real keypair ready, real manifest verified, first real launch complete",
+    )
+    stage8["status"] = "complete"
+    stage8["detail"] = (
+        "real keypair "
+        + ("reused" if reuse_keys else "generated")
+        + ", real manifest verified and launched"
+    )
+    return 0
 
 
 def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None) -> int:
@@ -1750,7 +2283,7 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         signed_manifest_path,
         root,
         args.public_key,
-        report,
+        report["stage6"],
     )
     if verified_manifest is None:
         return stop(
@@ -1810,7 +2343,15 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     _setup_progress_done(
         7, "First verified launch", "verified artifacts read through their descriptors"
     )
-    return result
+    return _setup_stage8(
+        args,
+        report,
+        stop,
+        root=root,
+        artifacts=artifacts,
+        child_uid=child_uid,
+        child_gid=child_gid,
+    )
 
 
 def _setup(
@@ -1846,6 +2387,33 @@ def _setup(
         },
         "stage6": {"status": "not run", "detail": "setup stopped before Stage 6"},
         "stage7": {"status": "not run", "detail": "setup stopped before Stage 7"},
+        "stage8": {
+            "status": "not run",
+            "detail": "setup stopped before Stage 8",
+            "private_key_path": _STAGE8_PRIVATE_KEY,
+            "public_key_path": _STAGE8_PUBLIC_KEY,
+            "private_mode": None,
+            "public_key_hex": None,
+            "public_key_sha256": None,
+            "keys_status": "not generated",
+            "artifacts": None,
+            "manifest_path": _STAGE8_MANIFEST,
+            "signed_manifest_path": _STAGE8_SIGNED_MANIFEST,
+            "release_id": "not set",
+            "release_seq": "not set",
+            "manifest_created": False,
+            "signing_detail": "not run; the wizard does not sign",
+            "verification": {
+                "status": "not run",
+                "detail": "setup stopped before Stage 8",
+            },
+            "launch": {
+                "status": "not run",
+                "detail": "setup stopped before Stage 8",
+            },
+            "journal": {"path": None, "status": "not created"},
+            "demo_keys_archived": [],
+        },
         "journal": {"path": None, "status": "not created"},
     }
     try:
@@ -1876,6 +2444,10 @@ def _setup(
                 report["journal"]["status"] = (
                     "seed status not verified after an unexpected launch failure"
                 )
+        elif report["current_stage"] == "Stage 8 — real manifest signing key":
+            if report["stage8"]["status"] == "in progress":
+                report["stage8"]["status"] = "stopped"
+                report["stage8"]["detail"] = detail
         elif report["current_stage"] == "Stage 5 — manual signing":
             report["signing"]["detail"] = (
                 f"failed ({detail}); the wizard did not sign"
@@ -2265,6 +2837,15 @@ def main(argv=None):
     p.add_argument("--public-key", required=True, type=Path)
     p.add_argument("--uid", required=True, type=int)
     p.add_argument("--gid", required=True, type=int)
+    p.add_argument("--stage-number", type=int, default=7,
+                   help="stage number shown in the launch headings "
+                   "(internal: 7 for the demo launch, 8 for the real-key launch)")
+    p.add_argument("--stage-name", default="First verified v2 launch",
+                   help="stage name shown in the launch heading (internal)")
+    p.add_argument("--command-name", default="demo command",
+                   help="how the launch command is described (internal)")
+    p.add_argument("--launch-prompt", default="Run the first verified launch now? [y/N]: ",
+                   help="confirmation prompt before the launch (internal)")
 
     p = sub.add_parser("keygen", help="generate a development secp256k1 keypair")
     p.add_argument("--private-key", required=True, type=Path)

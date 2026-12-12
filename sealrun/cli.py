@@ -443,6 +443,43 @@ def _setup_launch_identity() -> tuple[int, int]:
     return uid, gid
 
 
+def _setup_user_home() -> Path:
+    """Return the invoking user's home directory for ``~`` expansion.
+
+    Under sudo $HOME is the privileged account's home, so resolve the
+    invoking user from SUDO_UID instead; otherwise fall back to the
+    current user's home. A missing or unusable SUDO_UID falls back the
+    same way rather than failing setup.
+    """
+    if os.geteuid() == 0:
+        sudo_uid = os.environ.get("SUDO_UID")
+        if sudo_uid is not None:
+            try:
+                return Path(pwd.getpwuid(int(sudo_uid, 10)).pw_dir)
+            except (KeyError, OSError, ValueError):
+                pass
+    return Path(os.path.expanduser("~"))
+
+
+def _expand_user_path(path: Path) -> Path:
+    """Expand a leading ``~`` in a user-supplied path to the invoking user's home.
+
+    ``Path("~/...")`` on its own is a literal directory named ``~``; the
+    shell normally expands it, but paths typed into the wizard or passed
+    as ``--private-key``/``--public-key`` arrive unexpanded. ``~user``
+    is left to ``os.path.expanduser``, which resolves it from the
+    password database rather than $HOME.
+    """
+    text = os.fspath(path)
+    if text == "~":
+        return _setup_user_home()
+    if text.startswith("~/"):
+        return _setup_user_home() / text[2:]
+    if text.startswith("~"):
+        return Path(os.path.expanduser(text))
+    return Path(text)
+
+
 def _assert_root_owned_journal_directory(path: Path, role: str) -> None:
     try:
         info = path.lstat()
@@ -932,7 +969,7 @@ def _user_artifact_paths(raw_paths: str) -> tuple[list[Path], list[str]]:
     if not words:
         return [], ["no artifact paths were provided"]
 
-    paths = [Path(os.path.abspath(Path(word).expanduser())) for word in words]
+    paths = [Path(os.path.abspath(_expand_user_path(word))) for word in words]
     path_info: list[tuple[Path, os.stat_result | None]] = []
     errors = []
     for path in paths:
@@ -1277,6 +1314,12 @@ def _choose_existing_manifest(manifest_path, manifest, reusable) -> str | None:
 
 
 def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None) -> int:
+    # A `~/...` key path arrives unexpanded: argparse's `type=Path` does
+    # not expand `~`, so without this the wizard would treat it as a
+    # literal directory named `~` under the working directory.
+    args.private_key = _expand_user_path(args.private_key)
+    args.public_key = _expand_user_path(args.public_key)
+
     def stop(stage: str, detail: str, code: int = 1) -> int:
         report["stop"] = {"stage": stage, "detail": detail}
         _setup_progress_failed(stage, detail)

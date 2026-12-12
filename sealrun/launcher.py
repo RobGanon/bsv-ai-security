@@ -40,7 +40,9 @@ copy of every artifact into RAM, so ``--no-seal`` exists for operators
 who accept the in-place-mutation risk — but sealing is the default:
 ``launch()`` seals unless ``seal=False`` is passed, and the CLI seals
 unless ``--no-seal`` is given. An unsealed launch prints a warning to
-stderr at launch time.
+stderr at launch time. The sealed copy preserves the source file's
+mode, so verified executable binding still refuses an artifact that
+lacks the execute bit.
 
 **Executable binding.** By default a launch is *record-only* with respect
 to the executable: the v2 launch record names the command as given, the
@@ -82,6 +84,7 @@ import platform
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import textwrap
@@ -353,6 +356,13 @@ def _seal_fd(src_fd: int, *, expected_sha256: str | None = None,
                 "sealed copy hash does not match the verified artifact: "
                 "the source changed between verification and sealing"
             )
+        # Preserve the source mode on the sealed copy: a fresh memfd is
+        # 0777, so without this the copy would be executable even when
+        # the verified artifact is not — verified executable binding
+        # would then run an artifact the original file's mode refuses.
+        # The copy is made before sealing, so the mode change is not
+        # blocked by the seals applied below.
+        os.fchmod(mem_fd, stat.S_IMODE(os.fstat(src_fd).st_mode))
         fcntl.fcntl(mem_fd, fcntl.F_ADD_SEALS, _SEAL_BITS)
         os.lseek(mem_fd, 0, os.SEEK_SET)
         return mem_fd

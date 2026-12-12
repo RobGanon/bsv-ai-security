@@ -205,3 +205,44 @@ def test_cli_seal_flag_still_accepted(tmp_path, capsys):
     captured = capsys.readouterr()
     assert "Sealed: yes" in captured.out
     assert UNSEALED_WARNING not in captured.err
+
+
+# --------------------------------------------------------------------------
+# the sealed copy preserves the source mode (A16 follow-up)
+# --------------------------------------------------------------------------
+
+def test_seal_fd_preserves_source_mode(tmp_path):
+    """A fresh memfd is 0777: without preserving the source mode, a
+    sealed copy of a non-executable artifact would be executable, and
+    verified executable binding would run an artifact the original
+    file's mode refuses (the old default sealed only on request, so
+    the mode was enforced by execveat on the original descriptor)."""
+    from sealrun.launcher import _seal_fd
+
+    src = tmp_path / "model.bin"
+    src.write_bytes(b"model-v1")
+    src.chmod(0o644)
+    src_fd = os.open(src, os.O_RDONLY)
+    try:
+        sealed = _seal_fd(src_fd)
+    finally:
+        os.close(src_fd)
+    try:
+        import stat as stat_module
+        assert stat_module.S_IMODE(os.fstat(sealed).st_mode) == 0o644
+        assert os.fstat(sealed).st_mode & 0o111 == 0
+    finally:
+        os.close(sealed)
+
+    src.chmod(0o755)
+    src_fd = os.open(src, os.O_RDONLY)
+    try:
+        sealed = _seal_fd(src_fd)
+    finally:
+        os.close(src_fd)
+    try:
+        import stat as stat_module
+        assert stat_module.S_IMODE(os.fstat(sealed).st_mode) == 0o755
+        assert os.fstat(sealed).st_mode & 0o111 != 0
+    finally:
+        os.close(sealed)

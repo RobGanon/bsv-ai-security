@@ -1,0 +1,133 @@
+# Guided demo → real keys → anchoring flow: design
+
+Approved by Rob, December 11, 2026. Status: approved; landed in the repo as build slice 1 (December 12, 2026); no code yet.
+
+## Problem
+
+`sealrun setup` dead-ends at a demo: throwaway keys, testnet only, anchoring
+always NOT PERFORMED. A user who finishes the wizard has seen SealRun work
+but owns nothing real — no durable signing key, no funded anchor address, no
+anchor on chain. The manual path exists (`docs/using-sealrun.md`,
+`docs/ceremony-tester-walkthrough.md`) but nothing guides a non-technical
+user through it. This flow closes that gap: one command carries the user
+from the demo to a real, anchored setup, with every human gate intact.
+
+## Non-negotiables (carried over unchanged)
+
+- **Ceremony human gate intact.** The wizard prepares; the human signs.
+  Username/password + authenticator-app TOTP live in the anchor signing
+  ceremony, never in the wizard. The wizard never holds anchor key material
+  beyond the ceremony boundary and never signs anything itself.
+- **The 8 ceremony rules, no override:** change only to the anchor address;
+  payload matches journal head; correct chain position; fee cap; one tx per
+  approval; approval bound to the exact tx hash.
+- **Network choice (Rob, Dec 7):** testnet is the default; mainnet requires
+  explicit confirmation so it is never accidental. Existing guards stay:
+  explicit `testnet|mainnet`, `AIGUARD_BSV_MAINNET_CONFIRM` plus
+  `--confirm-mainnet` on the publishing path.
+- **Fresh key on the user's machine.** Real keys are generated locally during
+  the flow, never transmitted, never derived from demo keys. Demo keys are
+  discarded, not promoted.
+- **Fail closed, resumable.** Every stage follows the wizard's existing
+  rules: resume where you left off (PR #128 pattern); stale journal =
+  archive-and-start-fresh or stop, never delete, no append (PR #129).
+- **Stdlib only, Python ≥ 3.10.** No new dependencies.
+
+## Flow
+
+`sealrun setup` keeps stages 1–7 as they are. After the demo launch
+(stage 7), a new fork:
+
+> That was a demo with throwaway keys. Set up your real keys now?
+> [1] Yes, continue  [2] Stop here (demo only)
+
+Choosing stop ends exactly as today. Choosing continue runs stages 8–12:
+
+### Stage 8 — Real manifest signing key
+- Generate a fresh keypair on this machine (same `keygen` path the manual
+  flow uses). Show the public key fingerprint; user confirms they have
+  recorded the backup location.
+- Re-seal: create and sign a real manifest for the same artifacts the demo
+  used (user can adjust the artifact list first).
+- Verify + first real launch, same mandatory-verify pattern as stage 6/7.
+  From here the demo keys and demo journal are archived, not reused.
+
+### Stage 9 — Anchor identity (signer config)
+- Create the signer config: username, password, TOTP enrollment (show the
+  secret/QR payload for the authenticator app; user enters one code to prove
+  enrollment before continuing).
+- Generate the anchor key inside the signer boundary. Show the anchor
+  address. The wizard displays it; it does not retain the key.
+
+### Stage 10 — Network choice and funding
+- Ask network: testnet (default, pre-selected) or mainnet.
+- **Testnet:** show the anchor address and the TTN faucet link; user claims
+  100,000 sats in their browser, returns, wizard checks the balance and
+  waits/retry-loops until funds are visible. No funds, no proceed — but the
+  stage is resumable, so they can leave and come back.
+- **Mainnet:** explicit confirmation screen (this spends real BSV; ~500 sats
+  per anchor plus fee buffer; suggested funding amount shown). Show the
+  address and amount; user funds from their own wallet; wizard checks
+  balance the same way. Mainnet confirmation is required again at signing
+  time (existing guards), not just here.
+
+### Stage 11 — First anchor (ceremony)
+- Wizard prepares the unsigned anchor tx: payload = current journal head,
+  change back to the anchor address, fee within cap.
+- Show the decoded tx in plain language: what is being anchored (journal
+  head hash), where change goes, the fee, the network.
+- Hand off to the ceremony: user approves with username/password + TOTP.
+  Approval is bound to the exact tx hash. One tx, one approval.
+- Broadcast; record the txid in the journal; show the explorer link
+  (TTN explorer on testnet).
+
+### Stage 12 — Done, and what happens next
+- Summary screen: real key fingerprint, anchor address, network, first
+  anchor txid, where things live on disk.
+- Explain the ongoing rhythm in one screen: launch through SealRun as
+  usual; anchor again whenever they want the journal head pinned (command
+  shown); re-seal when the model/config changes.
+- Point at `docs/using-sealrun.md` for the manual equivalents of everything
+  the wizard just did.
+
+## Anchoring again later
+
+The flow also needs the repeat path, or stage 11 is a one-off:
+`sealrun anchor` (name TBD) runs stages 11's prepare → decoded-tx →
+ceremony → broadcast sequence against the existing signer config and
+journal. Same gates, same decoded-tx display. This is the command stage 12
+teaches.
+
+## What this deliberately does not do
+
+- No BSV on-ramp inside setup (still queued separately; stage 10 mainnet
+  assumes the user can get BSV to an address somehow).
+- No auto-anchoring, no scheduled anchoring, no daemon. Every anchor is a
+  deliberate human-approved act.
+- No GUI. Terminal only, same visual language as the wizard
+  (progress display, launch receipt, journal chain view).
+- No change to the demo path for users who stop at stage 7.
+
+## Build slices (each: branch → PR → verify from fresh clone → Rob merges)
+
+1. **Design doc** into the repo (`docs/`) — this document, once approved.
+2. **Stage 8** — fork after demo + real manifest key + re-seal + real launch.
+3. **Stage 9** — signer config creation with TOTP enrollment proof.
+4. **Stage 10** — network choice + funding check (testnet faucet path first;
+   mainnet confirmation screen in the same slice, funding check shared).
+5. **Stage 11 + `sealrun anchor`** — prepare/decoded-tx/ceremony handoff/
+   broadcast/record; repeat-anchor command shares the code path.
+6. **Stage 12 + docs** — summary screen, `docs/using-sealrun.md` and
+   landing-page updates, tester walkthrough refresh.
+
+Each slice ships with tests; CI green (Python 3.10/3.11/3.12 + CodeQL)
+before merge. Security-sensitive slices (3 and 5) get an independent
+AI review pass before Rob merges, per standing process.
+
+## Open questions for Rob
+
+1. Command name for repeat anchoring: `sealrun anchor` or something else?
+2. Stage 8 backup: is showing the fingerprint + backup location enough, or
+   do you want a forced "type it back" confirmation?
+3. Mainnet suggested funding amount: enough for ~20 anchors (~10,000 sats)
+   or a rounder number?

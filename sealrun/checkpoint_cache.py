@@ -72,6 +72,11 @@ from .core import (
     read_journal_prefix,
 )
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-Unix platforms
+    fcntl = None  # type: ignore[assignment]
+
 _CACHE_FIELDS = frozenset(
     {
         "checkpoint_seq",
@@ -300,6 +305,20 @@ def _read_records(path: Path, *, key: bytes | None = None) -> list[dict[str, Any
     finally:
         os.close(fd)
     data = b"".join(chunks)
+    return _validate_cache_bytes(data, key=key)
+
+
+def _validate_cache_bytes(
+    data: bytes, *, key: bytes | None = None
+) -> list[dict[str, Any]]:
+    """Parse and validate cache bytes, returning every record in order.
+
+    This is the byte-level half of :func:`_read_records`: it runs on bytes
+    already read from an open descriptor, so the append path can validate
+    the records it read from its locked fd instead of re-opening the path.
+    An empty ``data`` is refused here — the append path treats a freshly
+    created (empty) cache as zero records before calling this.
+    """
     if not data:
         raise VerificationError(
             "anchored checkpoint cache is empty; a v2 launch refuses "
@@ -883,6 +902,15 @@ def append_checkpoint_cache(
     ``journal_identity`` carried inside the signed payload. Existing
     records are re-verified under the same key before the append, so a
     pre-signing or tampered cache is never extended.
+
+    The whole read-verify-append runs under one exclusive advisory lock
+    (``fcntl.flock``, where available), mirroring
+    :func:`sealrun.core.append_audit_event`: the file is opened first,
+    locked, re-checked as a regular file, and the prior records are read
+    from the locked descriptor. Two concurrent appenders therefore
+    serialize — each sees the other's record before choosing its own
+    ``checkpoint_seq`` — instead of both reading the same last record and
+    appending the same sequence number.
     """
     path = Path(path)
     release_seq = _seq(release_seq, "release_seq")
@@ -890,49 +918,70 @@ def append_checkpoint_cache(
     head_hash = _head_hash(head_hash)
     journal_identity = _hex64(journal_identity, "journal_identity")
     _key_bytes(key)
-    try:
-        existing = _read_records(path, key=key)
-    except VerificationError as exc:
-        if not path.exists() and "is missing" in str(exc):
-            existing = []
-        else:
-            raise
-    if existing:
-        last = existing[-1]
-        checkpoint_seq = last["checkpoint_seq"] + 1
-        if release_seq < last["release_seq"]:
-            raise VerificationError(
-                "refusing to append a checkpoint older than the cache's "
-                f"current release_seq {last['release_seq']}"
-            )
-        if anchor_end_seq < last["anchor_end_seq"]:
-            raise VerificationError(
-                "refusing to append a checkpoint whose anchored prefix ends "
-                "before the cache's current anchor_end_seq"
-            )
-    else:
-        checkpoint_seq = 1
-    record = {
-        "checkpoint_seq": checkpoint_seq,
-        "release_seq": release_seq,
-        "anchor_end_seq": anchor_end_seq,
-        "head_hash": head_hash,
-        "journal_identity": journal_identity,
-    }
-    record["record_mac"] = compute_record_mac(key, record)
-    line = canonical_json_bytes(record).decode("utf-8") + "\n"
+    if path.is_symlink():
+        raise VerificationError("checkpoint cache must be a regular non-symlink file")
     parent = path.parent
     parent.mkdir(parents=True, exist_ok=True)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW
+    # Open with create + append so we can lock the same fd used for writing.
+    # O_NOFOLLOW makes the open itself fail on a trailing symlink instead of
+    # following it, closing the check-then-open race on the is_symlink()
+    # pre-check above. O_RDWR (not O_WRONLY) so the prior records can be
+    # read back from the locked fd.
+    flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW
     try:
         fd = os.open(os.fspath(path), flags, 0o644)
     except OSError as exc:
         raise VerificationError(f"cannot open checkpoint cache for append: {exc}") from exc
     try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+
+        # Re-check after acquiring the lock (symlink / non-regular race).
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise VerificationError(
                 "checkpoint cache must be a regular non-symlink file"
             )
+
+        # Read the prior records from the locked fd, never the path: a
+        # path swap between this read and the write cannot make the
+        # sequence check inspect a different file. An empty (just
+        # created) file holds no records.
+        size = os.fstat(fd).st_size
+        chunks: list[bytes] = []
+        offset = 0
+        while offset < size:
+            chunk = os.pread(fd, min(1 << 20, size - offset), offset)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            offset += len(chunk)
+        data = b"".join(chunks)
+        existing = _validate_cache_bytes(data, key=key) if data else []
+
+        if existing:
+            last = existing[-1]
+            checkpoint_seq = last["checkpoint_seq"] + 1
+            if release_seq < last["release_seq"]:
+                raise VerificationError(
+                    "refusing to append a checkpoint older than the cache's "
+                    f"current release_seq {last['release_seq']}"
+                )
+            if anchor_end_seq < last["anchor_end_seq"]:
+                raise VerificationError(
+                    "refusing to append a checkpoint whose anchored prefix ends "
+                    "before the cache's current anchor_end_seq"
+                )
+        else:
+            checkpoint_seq = 1
+        record = {
+            "checkpoint_seq": checkpoint_seq,
+            "release_seq": release_seq,
+            "anchor_end_seq": anchor_end_seq,
+            "head_hash": head_hash,
+            "journal_identity": journal_identity,
+        }
+        record["record_mac"] = compute_record_mac(key, record)
+        line = canonical_json_bytes(record).decode("utf-8") + "\n"
         data = line.encode("utf-8")
         while data:
             written = os.write(fd, data)
@@ -941,5 +990,10 @@ def append_checkpoint_cache(
             data = data[written:]
         os.fsync(fd)
     finally:
+        if fcntl is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
         os.close(fd)
     return record

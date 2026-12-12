@@ -30,6 +30,7 @@ import os
 import secrets
 import stat
 import subprocess
+import threading
 import types
 from pathlib import Path
 from types import SimpleNamespace
@@ -805,3 +806,62 @@ def test_cache_key_override_is_used_by_bootstrap_and_launch(
     ) == 0
     assert len(spy.calls) == 1
     assert load_cache_key(override) == key
+
+
+# --------------------------------------------------------------------------
+# concurrent appends: the checkpoint-cache append race (flock)
+# --------------------------------------------------------------------------
+
+def test_concurrent_appends_produce_a_contiguous_sequence(tmp_path):
+    """Concurrent appenders must not duplicate a checkpoint_seq.
+
+    Before the fix, ``append_checkpoint_cache`` read the last record,
+    computed the next sequence, then opened the file to write — two
+    appenders racing that window read the same last record and both
+    appended the same ``checkpoint_seq``, breaking the chain the reader
+    requires to be contiguous from 1. The append now holds one
+    exclusive lock across the whole read-verify-append, so each appender
+    sees the previous one's record before choosing its sequence.
+    """
+    cache = tmp_path / "checkpoint.jsonl"
+    key = secrets.token_bytes(32)
+    identity = "a" * 64
+    head_hash = "b" * 64
+    count = 16
+    barrier = threading.Barrier(count)
+    results: list[dict] = []
+    errors: list[BaseException] = []
+
+    def append_one() -> None:
+        try:
+            barrier.wait(timeout=30)
+            # Every append carries the same release/anchor values, so the
+            # only thing that can differ between them is checkpoint_seq:
+            # the monotonicity checks pass in any arrival order, and any
+            # duplicate sequence is purely the race.
+            record = append_checkpoint_cache(
+                cache,
+                release_seq=10,
+                anchor_end_seq=1,
+                head_hash=head_hash,
+                key=key,
+                journal_identity=identity,
+            )
+            results.append(record)
+        except BaseException as exc:  # noqa: BLE001 - collected and asserted
+            errors.append(exc)
+
+    threads = [threading.Thread(target=append_one) for _ in range(count)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+
+    assert errors == []
+    assert len(results) == count
+    assert sorted(r["checkpoint_seq"] for r in results) == list(range(1, count + 1))
+    # The cache still reads back clean: contiguous from 1, every MAC valid.
+    records = _read_records(cache, key=key)
+    assert [r["checkpoint_seq"] for r in records] == list(range(1, count + 1))
+    for record in records:
+        assert record["record_mac"] == compute_record_mac(key, record)

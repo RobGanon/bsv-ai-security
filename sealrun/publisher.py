@@ -115,7 +115,14 @@ from .bsv import (
     validate_network,
     verify_sig,
 )
-from .core import HEX_64, VerificationError, _no_duplicate_object, _read_jsonl, _verify_audit_events
+from .core import (
+    HEX_64,
+    VerificationError,
+    _fsync_directory,
+    _no_duplicate_object,
+    _read_jsonl,
+    _verify_audit_events,
+)
 
 MANIFEST_ACCEPTED_EVENT_TYPE = "manifest_accepted"
 
@@ -584,6 +591,21 @@ class Publisher:
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(text)
+                    # Flush + fsync before the rename (A18): without
+                    # this the new bytes may still sit in the page
+                    # cache when the process dies, and the rename
+                    # would install a store that never reaches disk —
+                    # losing e.g. a broadcast txid and leaving the
+                    # record "pending", so the next tick re-broadcasts
+                    # against a spent UTXO. A failed fsync refuses
+                    # the save instead of installing an unsynced store.
+                    try:
+                        f.flush()
+                        os.fsync(f.fileno())
+                    except OSError as exc:
+                        raise PublisherError(
+                            f"cannot fsync anchor record store: {tmp}"
+                        ) from exc
             except BaseException:
                 try:
                     os.close(fd)
@@ -591,6 +613,16 @@ class Publisher:
                     pass
                 raise
             os.replace(tmp, path)
+            # fsync the parent directory so the rename itself is
+            # durable: without it a crash can drop the directory entry
+            # naming the new store and the save with it.
+            try:
+                _fsync_directory(path.parent)
+            except VerificationError as exc:
+                raise PublisherError(
+                    "cannot fsync anchor record store directory: "
+                    f"{path.parent}"
+                ) from exc
         except BaseException:
             # Best-effort cleanup of our own tmp; never mask the
             # original error (e.g. an interrupted save).

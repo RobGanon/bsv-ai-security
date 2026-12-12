@@ -143,9 +143,12 @@ the run, and edited history is detectable.
 - **A tamper-evident record of what happened.** Every security event
   goes into a hash-chained audit journal. Editing an earlier entry
   breaks the chain, so rewriting history is detectable.
-- **Rollback protection.** Monotonic release sequences reject
-  older legitimately-signed releases, so a system cannot be quietly
-  rolled back to a vulnerable version.
+- **Rollback protection — opt-in for `verify`, enforced in v2 launches.**
+  Passing `--min-release-seq N` rejects older legitimately-signed
+  releases, so a system cannot be quietly rolled back to a vulnerable
+  version. A plain `verify` without the flag accepts any
+  legitimately-signed manifest, including an older one; v2 launches
+  require the flag and also enforce the anchored release checkpoint.
 - **Evidence your auditors already ask for.** The journal and
   manifests map directly onto what compliance requires: logging of
   AI system activity (EU AI Act), change and access evidence
@@ -271,7 +274,7 @@ Certificate Transparency, CloudTrail, systemd journal sealing.
 No single product combines all of this specifically for AI
 operations: signed manifests pinning model, code, data, and
 config bytes; TOCTOU-resistant verified file-descriptor handoff;
-journal-derived rollback protection; manifest-bound acceptance;
+rollback protection from anchored checkpoints in v2 launches; manifest-bound acceptance;
 and chain-continuous anchors.
 
 Contributions welcome — especially security review. If you find something,
@@ -426,10 +429,15 @@ untrusted manifest is not a trust anchor.
 Each manifest carries a monotonic `release_seq` integer inside the signed
 payload. `verify --min-release-seq N` rejects any manifest older than N,
 which defeats rollback attacks (an older legitimately-signed manifest
-verifying cleanly). The mechanism is implemented; the *policy* — where the
-caller obtains and stores the highest accepted sequence — is left to the
-integrating system (on-chain anchors checkpoint it; see
-`docs/anchoring-protocol.md`).
+verifying cleanly) — but only when the flag is given. Without
+`--min-release-seq`, `verify` accepts any legitimately-signed manifest,
+including an older one, so rollback protection is off by default for plain
+`verify` (and for v1 launches). The mechanism is implemented; the *policy*
+— where the caller obtains and stores the highest accepted sequence — is
+left to the integrating system (on-chain anchors checkpoint it; see
+`docs/anchoring-protocol.md`). In v2 launches the flag is mandatory and the
+anchored release checkpoint is enforced as well, so rollback protection is
+on by default there.
 
 ## Phase 2: BSV anchoring (implemented)
 

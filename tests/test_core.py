@@ -1,5 +1,9 @@
 import hashlib
 import json
+import os
+import stat
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -11,6 +15,7 @@ from sealrun.core import (
     canonical_json_bytes,
     create_manifest,
     generate_keypair,
+    load_private_key,
     sha256_file,
     sign_manifest,
     verify_audit_journal,
@@ -358,6 +363,93 @@ def test_generate_keypair_force_rejects_symlink_output_without_overwriting_targe
         generate_keypair(private_path, public_path, force=True)
 
     assert target.read_bytes() == original
+
+
+@pytest.mark.parametrize("which_path", ["private", "public"])
+def test_generate_keypair_force_replaces_precreated_hardlink_without_writing_through(
+    tmp_path, which_path
+):
+    """A11: --force replaces a planted file; it never writes through it.
+
+    A hardlink at an output path must keep its old content: the new
+    key bytes go to a fresh inode that is renamed into place.
+    """
+    target = tmp_path / "target.txt"
+    original = b"preserve this file"
+    target.write_bytes(original)
+
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    selected = private_path if which_path == "private" else public_path
+    os.link(target, selected)
+
+    generate_keypair(private_path, public_path, force=True)
+
+    assert target.read_bytes() == original
+    private_key = load_private_key(private_path)
+    assert private_key.pubkey_compressed().hex() == (
+        public_path.read_text(encoding="ascii").strip()
+    )
+
+
+def test_generate_keypair_force_sets_mode_on_replaced_file(tmp_path):
+    """A11/A34: a replaced pre-created file ends up 0600 — it never
+    inherits the planted file's lax mode for the duration of the write."""
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    private_path.write_bytes(b"planted")
+    os.chmod(private_path, 0o666)
+
+    generate_keypair(private_path, public_path, force=True)
+
+    assert stat.S_IMODE(private_path.stat().st_mode) == 0o600
+
+
+def test_generate_keypair_never_writes_into_planted_file(tmp_path):
+    """A11: a file planted between the exists-check and the open must
+    never receive key material.
+
+    The create is O_EXCL, so either the plant wins (refusal, nothing
+    written) or keygen wins (the plant's own O_EXCL create fails) —
+    no interleaving writes into the planted inode. On the pre-fix
+    code the planter won ~3 in 4 attempts (O_TRUNC after a
+    lexists-only check).
+    """
+    planted_wins = 0
+    attempts = 0
+    for delay_ms in (0.0, 0.2, 0.5, 1.0, 2.0):
+        for _ in range(8):
+            attempts += 1
+            sub = tmp_path / f"race{attempts}"
+            sub.mkdir()
+            priv = sub / "private.wif"
+            pub = sub / "public.pub"
+            planted = {}
+
+            def planter():
+                time.sleep(delay_ms / 1000.0)
+                try:
+                    fd = os.open(
+                        priv, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666
+                    )
+                    os.close(fd)
+                    planted["did"] = True
+                except FileExistsError:
+                    planted["did"] = False
+
+            thread = threading.Thread(target=planter)
+            thread.start()
+            try:
+                generate_keypair(priv, pub)
+            except (ValueError, OSError):
+                pass
+            thread.join()
+            if planted.get("did") and priv.exists():
+                text = priv.read_text(errors="replace").strip()
+                # Testnet compressed WIF: 51-52 base58 chars, starts 'c'.
+                if len(text) in (51, 52) and text.startswith("c"):
+                    planted_wins += 1
+    assert planted_wins == 0
 
 
 # ---------------------------------------------------------------------------

@@ -216,17 +216,21 @@ already-open, already-verified file, so your program reads the exact
 bytes that were checked — never a path that could have been swapped
 after the check.
 
-Add `--seal` and SealRun first copies each artifact into a sealed,
-frozen snapshot in memory, so the running program is insulated even
-if a writer keeps changing the original files during the run:
+By default, SealRun first copies each artifact into a sealed, frozen
+snapshot in memory, so the running program is insulated even if a
+writer keeps changing the original files during the run:
 
 ```bash
-sealrun launch --seal \
+sealrun launch \
   --root my-ai \
   --manifest state/manifest.signed.json \
   --public-key keys/public.pub \
   -- python3 my-ai/infer.py
 ```
+
+Sealing copies every artifact into RAM. Pass `--no-seal` only if you
+accept the in-place-mutation risk — an unsealed launch prints a warning
+and the child reads the verified descriptors directly.
 
 From here on, your AI runs exactly as before. SealRun does not wrap,
 sandbox, or slow down the model itself — it guards the door, not the

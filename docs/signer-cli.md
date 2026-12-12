@@ -108,10 +108,16 @@ is a normal outcome — there is no emergency override.
   the reason `TOTP code replay refused (code already used)`. The code
   was valid — it is refused because it has already signed a
   transaction. Wait for the next code; there is no way to reuse one.
-- **TOTP single-use state unreadable or corrupt**: refused. The signer
-  will not guess, because a lost state file could otherwise let a
-  used code be accepted again. Restore the file (it lives next to the
-  config, `totp-state.json`) or re-initialize the signer.
+- **TOTP single-use state unreadable, corrupt, or unauthenticated**:
+  refused. The signer will not guess, because a lost state file could
+  otherwise let a used code be accepted again. A state file with no
+  authentication tag (written by a signer from before state
+  authentication) or a bad tag (forged or corrupted) is refused the
+  same way. Restore the file (it lives next to the config,
+  `totp-state.json`) or delete it and sign again with a fresh code to
+  re-establish the state — only do that when no code is currently in
+  flight, since deleting the file resets single-use protection — or
+  re-initialize the signer.
 - **Key file / config group- or world-readable**: refused. Fix with
   `chmod 0600` (but if the key was ever readable by others, treat it
   as compromised: rotate).
@@ -132,37 +138,47 @@ the time-step of every accepted code and refuses any code from that
 step or an earlier one.
 
 The state lives in `totp-state.json`, next to the signer config. It
-holds one integer (`last_used_step`) and no secret material. It is
-written atomically (temp file → fsync → rename) with `0600`
-permissions, and the check-and-consume sequence is guarded by an
-exclusive lock on `totp-state.json.lock`, so two concurrent ceremonies
-cannot both consume the same code — exactly one of them signs.
+holds the last consumed step (`last_used_step`) plus an
+authentication tag (`mac`): an HMAC-SHA256 over the step, keyed by a
+key derived from the TOTP secret, so the signer can tell a step it
+wrote from one somebody else forged. The tag reveals nothing about
+the secret and the file holds no secret material. It is written
+atomically (temp file → fsync → rename) with `0600` permissions, and
+the check-and-consume sequence is guarded by an exclusive lock on
+`totp-state.json.lock`, so two concurrent ceremonies cannot both
+consume the same code — exactly one of them signs.
 
 **Limits, stated honestly:**
 
-- **The state file is not authenticated.** It carries no MAC, no
-  signature, and nothing that ties it to this signer. The signer trusts
-  the `last_used_step` it reads. So the protection can be reset in two
-  ways, not one:
-  - **Deleting** `totp-state.json` makes the signer treat it as "no
-    code has been used yet" — the next code works as if none had been.
-  - **Rewriting** it does the same: writing `{"last_used_step": -1}`
-    (or any value below the step you are about to use) makes the
-    signer accept a code that was already consumed.
-- **The threat-model bound.** Both attacks need *write* access to the
-  signer's directory — not read access, and not the key. That is a
-  weaker privilege than reading the key, so treat the signer directory
-  as part of the trust boundary: anyone who can write there can reset
-  the replay counter, even though they cannot sign without the human's
+- **Forging no longer works — but deleting still resets.** Rewriting
+  `totp-state.json` with a lower step (or any step at all) is detected:
+  without the TOTP secret nobody can compute a valid tag for the
+  forged value, and the signer refuses to sign rather than trusting
+  it. **Deleting** `totp-state.json` still makes the signer treat it
+  as "no code has been used yet" — the next code works as if none had
+  been. Deletion needs *write* access to the signer's directory, not
+  read access and not the key, so treat the signer directory as part
+  of the trust boundary: anyone who can write there can reset the
+  replay counter, even though they cannot sign without the human's
   password and TOTP. (Reading the key is still strictly worse: it
   bypasses the ceremony entirely.) Keep the signer's directory
   integrity the same way you keep the key file's, and prefer a
   directory that is not writable by anything but you.
+- **State files from before authentication are refused, not
+  migrated.** A `totp-state.json` written by a signer from before
+  this change has no `mac` field, and the signer refuses it rather
+  than silently trusting its step — trusting it would let a file
+  forged before the upgrade through. After upgrading, delete the old
+  state file and sign again with a fresh code to re-establish the
+  state. Only do this when no code is currently in flight, since
+  deleting the file resets single-use protection.
 - The state is keyed to the **config's directory**, not to the signer
   itself. A copy of `signer.json` (and the key file) in a different
   directory has no state file, so the same code would be accepted
   there. Copying the config means copying the TOTP secret too, so this
-  is inside the "the secret is already exposed" boundary.
+  is inside the "the secret is already exposed" boundary. (The tag
+  does not change this: a copied config carries the same secret, so a
+  copied state file would verify in the new directory too.)
 - The file is plain state, not a secret. It reveals roughly when the
   last signing happened; it does not enable a signature.
 - There is **no TOTP rotation command yet**. The secret is printed
@@ -172,8 +188,8 @@ cannot both consume the same code — exactly one of them signs.
   tracked as a follow-up.
 
 Authenticating the state file (a MAC over `last_used_step` keyed by the
-TOTP secret, so a forged file is detected rather than trusted) is the
-planned remedy for the forgery case. It is not implemented yet.
+TOTP secret, so a forged file is detected rather than trusted) is
+implemented: see the state format and limits above.
 
 ## Audit log
 

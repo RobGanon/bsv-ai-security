@@ -36,7 +36,13 @@ the original inode cannot change what the model sees. The copy is
 re-hashed as it is made and compared against the manifest before
 sealing, so a mutation that lands between verification and the copy
 aborts the launch instead of reaching the child. Sealing costs a
-copy of every artifact into RAM, so it is opt-in.
+copy of every artifact into RAM, so ``--no-seal`` exists for operators
+who accept the in-place-mutation risk — but sealing is the default:
+``launch()`` seals unless ``seal=False`` is passed, and the CLI seals
+unless ``--no-seal`` is given. An unsealed launch prints a warning to
+stderr at launch time. The sealed copy preserves the source file's
+mode, so verified executable binding still refuses an artifact that
+lacks the execute bit.
 
 **Executable binding.** By default a launch is *record-only* with respect
 to the executable: the v2 launch record names the command as given, the
@@ -53,11 +59,13 @@ memfd could not be executed because ``vm.memfd_noexec`` is 1 or 2.
 
 Residual limits are stated plainly because they matter:
 
-* Without ``seal`` the fd pins the *inode*, not its contents — a writer
-  with access to the verified inode can still mutate it after hashing,
-  so the child may read changed bytes. ``seal=True`` removes this: the
-  sealed copy is verified against the manifest, and a change after the
-  copy cannot reach the frozen snapshot.
+* Without ``seal`` (``seal=False`` / ``--no-seal``) the fd pins the
+  *inode*, not its contents — a writer with access to the verified inode
+  can still mutate it after hashing, so the child may read changed
+  bytes. ``seal=True`` removes this: the sealed copy is verified against
+  the manifest, and a change after the copy cannot reach the frozen
+  snapshot. An unsealed launch prints a warning to stderr at launch
+  time, and the launch record and receipt still show ``Sealed: no``.
 * A swap of an *intermediate directory* component between the
   per-component walk in :func:`core._validated_entries` and the open in
   :func:`core._open_verified_fd` remains a narrow race; closing it fully
@@ -76,6 +84,7 @@ import platform
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import textwrap
@@ -347,6 +356,13 @@ def _seal_fd(src_fd: int, *, expected_sha256: str | None = None,
                 "sealed copy hash does not match the verified artifact: "
                 "the source changed between verification and sealing"
             )
+        # Preserve the source mode on the sealed copy: a fresh memfd is
+        # 0777, so without this the copy would be executable even when
+        # the verified artifact is not — verified executable binding
+        # would then run an artifact the original file's mode refuses.
+        # The copy is made before sealing, so the mode change is not
+        # blocked by the seals applied below.
+        os.fchmod(mem_fd, stat.S_IMODE(os.fstat(src_fd).st_mode))
         fcntl.fcntl(mem_fd, fcntl.F_ADD_SEALS, _SEAL_BITS)
         os.lseek(mem_fd, 0, os.SEEK_SET)
         return mem_fd
@@ -1420,7 +1436,7 @@ def launch(
     min_release_seq: int | None = None,
     checkpoint_cache: Path | None = None,
     cache_key: Path | None = None,
-    seal: bool = False,
+    seal: bool = True,
     uid: int | None = None,
     gid: int | None = None,
     env: Mapping[str, str] | None = None,
@@ -1444,6 +1460,18 @@ def launch(
     child. ``require_v2`` makes a v2-only deployment refuse a v1 invocation
     at the point of invocation, rather than trying to infer compliance
     from records later.
+
+    ``seal`` defaults to ``True``: each verified artifact is copied into
+    a sealed memfd before exec, so the child reads a frozen snapshot of
+    the verified bytes (see the module docstring). Pass ``seal=False``
+    (``--no-seal`` on the CLI) only when the operator accepts that a
+    writer with access to the artifact files can change the bytes the
+    child reads after verification; an unsealed launch prints a warning
+    to stderr at launch time, and the launch record and receipt show
+    ``Sealed: no``. Sealing costs a copy of every artifact in RAM and
+    needs Linux ``memfd_create`` sealing — on a platform without it a
+    sealed launch refuses rather than falling back, so ``--no-seal`` is
+    required there.
 
     A v2 launch requires ``min_release_seq`` and ``journal`` (§8, freeze
     decision 4). ``checkpoint_cache`` is the append-only anchored
@@ -1584,6 +1612,16 @@ def launch(
     with verified_artifacts(
         root, envelope, public_key, effective_min_release_seq
     ) as artifacts:
+        if not seal:
+            print(
+                "WARNING: launching unsealed (--no-seal): the child reads "
+                "the verified artifacts through open descriptors, so a "
+                "writer with access to the artifact files can change the "
+                "bytes the child reads after verification. Sealing is the "
+                "default; omit --no-seal to freeze the verified bytes in "
+                "a sealed memfd.",
+                file=sys.stderr,
+            )
         channels: list[tuple[str, int]] = []
         channel_records: list[dict[str, object]] = []
         sealed_fds: list[int] = []
@@ -1633,7 +1671,7 @@ def launch(
                     memfd_noexec = _read_memfd_noexec()
                     if seal and memfd_noexec in (1, 2):
                         raise VerificationError(
-                            "verified executable binding with --seal is "
+                            "verified executable binding with sealing is "
                             "unavailable: vm.memfd_noexec is "
                             f"{memfd_noexec}, so a sealed memfd copy is not "
                             "executable (refusing rather than downgrading)"

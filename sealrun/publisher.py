@@ -115,7 +115,14 @@ from .bsv import (
     validate_network,
     verify_sig,
 )
-from .core import HEX_64, VerificationError, _no_duplicate_object, _read_jsonl, _verify_audit_events
+from .core import (
+    HEX_64,
+    VerificationError,
+    _fsync_directory,
+    _no_duplicate_object,
+    _read_jsonl,
+    _verify_audit_events,
+)
 
 MANIFEST_ACCEPTED_EVENT_TYPE = "manifest_accepted"
 
@@ -584,6 +591,21 @@ class Publisher:
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as f:
                     f.write(text)
+                    # Flush + fsync before the rename (A18): without
+                    # this the new bytes may still sit in the page
+                    # cache when the process dies, and the rename
+                    # would install a store that never reaches disk —
+                    # losing e.g. a broadcast txid and leaving the
+                    # record "pending", so the next tick re-broadcasts
+                    # against a spent UTXO. A failed fsync refuses
+                    # the save instead of installing an unsynced store.
+                    try:
+                        f.flush()
+                        os.fsync(f.fileno())
+                    except OSError as exc:
+                        raise PublisherError(
+                            f"cannot fsync anchor record store: {tmp}"
+                        ) from exc
             except BaseException:
                 try:
                     os.close(fd)
@@ -591,6 +613,16 @@ class Publisher:
                     pass
                 raise
             os.replace(tmp, path)
+            # fsync the parent directory so the rename itself is
+            # durable: without it a crash can drop the directory entry
+            # naming the new store and the save with it.
+            try:
+                _fsync_directory(path.parent)
+            except VerificationError as exc:
+                raise PublisherError(
+                    "cannot fsync anchor record store directory: "
+                    f"{path.parent}"
+                ) from exc
         except BaseException:
             # Best-effort cleanup of our own tmp; never mask the
             # original error (e.g. an interrupted save).
@@ -664,12 +696,21 @@ class Publisher:
                 return record
         return None
 
-    def _rederive_payload(self, anchors: list[dict], index: int) -> str | None:
+    def _rederive_payload(
+        self, anchors: list[dict], index: int, events: list[dict] | None = None
+    ) -> str | None:
         """Re-derive the anchor payload the record at ``index`` claims.
 
         Returns the journal-derived payload hex, or None when it cannot
         be derived. A None result means "not confirmable", not "error":
         the caller treats an unconfirmable record as tampered.
+
+        ``events`` is the caller's already-read journal snapshot; when
+        given it is passed to :func:`create_anchor_payload` so the
+        re-derivation reads the same snapshot as the rest of the
+        checkpoint instead of re-reading the journal from disk (A19:
+        a concurrent append between the two reads used to make the
+        derived head disagree with the head the caller computed).
 
         The chain position comes from the broadcast record that precedes
         ``anchors[index]``: an anchor for a head was built with
@@ -708,13 +749,21 @@ class Publisher:
                 manifests=self._load_manifests(),
                 public_key=self.config.public_key,
                 end_seq=end_seq,
+                events=events,
             )
         except VerificationError:
             return None
         return fields["payload_hex"]
 
-    def _verify_broadcast_chain(self, anchors: list[dict]) -> None:
+    def _verify_broadcast_chain(
+        self, anchors: list[dict], events: list[dict] | None = None
+    ) -> None:
         """Re-derive every broadcast record from the journal, in order.
+
+        ``events`` is the caller's already-read journal snapshot; when
+        given it is passed to :func:`create_anchor_payload` so the
+        chain verification reads the same snapshot as the rest of the
+        checkpoint instead of re-reading the journal from disk (A19).
 
         The record store is attacker-writable in the threat model, so
         no stored record is believed on its own fields — least of all
@@ -766,6 +815,7 @@ class Publisher:
                     manifests=manifests,
                     public_key=self.config.public_key,
                     end_seq=end_seq,
+                    events=events,
                 )
             except VerificationError as exc:
                 raise PublisherError(
@@ -870,8 +920,13 @@ class Publisher:
 
         # The stored broadcast chain is verified against the journal
         # before anything in the store is acted on (dedupe or chain
-        # predecessor): see _verify_broadcast_chain.
-        self._verify_broadcast_chain(anchors)
+        # predecessor): see _verify_broadcast_chain. Every derivation
+        # in this checkpoint reuses the single snapshot read above
+        # (``events``) instead of re-reading the journal: a concurrent
+        # append used to make the re-derived head disagree with the
+        # head computed here and abort with a spurious "internal
+        # error" (A19).
+        self._verify_broadcast_chain(anchors, events)
 
         # Dedupe: same head already anchored -> return it, never duplicate.
         #
@@ -892,7 +947,7 @@ class Publisher:
                 continue
             if record["status"] not in ("pending", "broadcast"):
                 continue
-            rederived = self._rederive_payload(anchors, index)
+            rederived = self._rederive_payload(anchors, index, events)
             if rederived != record.get("payload_hex"):
                 raise PublisherError(
                     "anchor record store is inconsistent with the journal: the "
@@ -929,9 +984,14 @@ class Publisher:
             start_seq = 1
             prev_txid = self.config.genesis_txid.lower()
 
-        # create_anchor_payload re-verifies the journal and enforces
-        # acceptance binding (fail-closed). start_seq > end_seq (journal
+        # create_anchor_payload derives from the single journal
+        # snapshot read above (``events``) and enforces acceptance
+        # binding (fail-closed). start_seq > end_seq (journal
         # truncated below the last broadcast anchor) raises there.
+        # The head check below is now provably consistent — payload
+        # and head come from the same snapshot — but it stays as a
+        # guard against a future refactor reintroducing a second
+        # read: a genuinely inconsistent store still fails closed.
         try:
             fields = create_anchor_payload(
                 self.config.journal,
@@ -939,6 +999,7 @@ class Publisher:
                 prev_txid=prev_txid,
                 manifests=self._load_manifests(),
                 public_key=self.config.public_key,
+                events=events,
             )
         except VerificationError as exc:
             raise PublisherError(f"anchor creation refused: {exc}") from exc
@@ -1247,7 +1308,11 @@ class Publisher:
         Returns ``{"action": "anchored"|"none", "reason": ..., "record": ...}``.
         Anchors when a new acceptance landed since the last anchor, or
         when the checkpoint interval elapsed since the last anchor, or
-        (bootstrap) when no anchor exists yet. Otherwise a no-op. A
+        (bootstrap) when no anchor exists yet. Otherwise a no-op. A head
+        whose record was only prepared — broadcast disabled, so the
+        payload was recorded locally but never sent — reports reason
+        ``"already-prepared"``; ``"already-anchored"`` is reserved for
+        a head whose record was actually broadcast. A
         malformed or unverifiable journal raises :class:`PublisherError`
         — the scheduler never silently skips a broken journal. A
         broadcast failure does NOT raise here: the anchor is already
@@ -1271,7 +1336,7 @@ class Publisher:
         # created_at lies in the future cannot be trusted to suppress
         # a scheduled anchor, so it fails closed instead of silently
         # returning "interval-not-elapsed".
-        self._verify_broadcast_chain(anchors)
+        self._verify_broadcast_chain(anchors, events)
         if last is not None and last["status"] == "superseded":
             raise PublisherError(
                 "anchor record store is inconsistent: last anchor is "
@@ -1284,7 +1349,7 @@ class Publisher:
                 "scheduler state"
             )
         if last is not None and last["status"] in ("pending", "broadcast"):
-            rederived = self._rederive_payload(anchors, len(anchors) - 1)
+            rederived = self._rederive_payload(anchors, len(anchors) - 1, events)
             if rederived != last.get("payload_hex"):
                 raise PublisherError(
                     "anchor record store is inconsistent with the "
@@ -1294,8 +1359,9 @@ class Publisher:
                 )
         if last is not None and last["head_hash"] == head_hash:
             # A pending record whose broadcast failed is retried here:
-            # without this, the scheduler would report "already-anchored"
-            # forever and the anchor would never reach the chain.
+            # without this, the scheduler would report the head as
+            # already handled forever and the anchor would never reach
+            # the chain.
             if self.config.broadcast_enabled and last["status"] == "pending":
                 record = self.build_checkpoint(
                     reason=last["reason"], raise_on_broadcast_failure=False
@@ -1306,7 +1372,18 @@ class Publisher:
                     "record": record,
                     "broadcast_error": record.pop("broadcast_error", None),
                 }
-            return {"action": "none", "reason": "already-anchored", "record": dict(last)}
+            # "already-anchored" is reserved for a head that was actually
+            # broadcast (status "broadcast", txid set). A merely prepared
+            # record — broadcast disabled, or broadcast not yet attempted
+            # — is "already-prepared": it was recorded locally but never
+            # reached the chain, and calling it anchored would mislead
+            # automation and operators (finding A20).
+            reason = (
+                "already-anchored"
+                if last["status"] == "broadcast"
+                else "already-prepared"
+            )
+            return {"action": "none", "reason": reason, "record": dict(last)}
 
         if last is None:
             record = self.build_checkpoint(

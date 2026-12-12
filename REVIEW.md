@@ -153,6 +153,22 @@ still in progress.
   fixed with an explicit check + regression test. He also flagged
   float-based satoshi parsing; replaced with exact Decimal parsing
   in all three spots (anchor verification ×2, broadcaster ×1).
+- Oct 21, 2026 independent review, finding A34 (Low — `generate_keypair`
+  permissions window + swallowed `chmod` failure): re-verified
+  Dec 12, 2026 against `main` @ `537eed3e` — **no residual; already
+  fixed by PR #141**. The Oct 21 mechanism (open with `O_TRUNC` and no
+  `O_EXCL`, then a path-based `os.chmod` swallowing `OSError`) is gone:
+  non-force creation is `O_EXCL` and force replacement is a fresh 0600
+  temp file + rename, with `fchmod()` on the descriptor before any byte
+  is written. Proof (repro run against current main): a planted 0666
+  file is refused untouched; a force replace lands on a fresh inode at
+  0600 with a hardlinked target untouched; and with `fchmod` forced to
+  fail, the created private key is still 0600, because `os.open()`'s
+  mode argument already enforces it (a umask can only clear bits, never
+  add them) — so the remaining swallowed `fchmod` is harmless
+  defence-in-depth, not a permissions window. No code change needed;
+  the batch-3 triage records this here so the finding is not re-opened
+  on the stale Oct 21 text.
 - Oct 21, 2026 independent review, findings A13/A14 (journal
   parent-symlink redirect; journal re-read by path): re-verified
   Dec 12, 2026 against `main` @ `09798a5` — both reproduced on current

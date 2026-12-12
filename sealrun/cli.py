@@ -2633,6 +2633,44 @@ def main(argv=None):
                             file=sys.stderr,
                         )
                 raise
+            if report["events"] == 0:
+                # Vacuous verification: nothing was checked. This is an
+                # error at the CLI layer, not in the library functions,
+                # whose vacuous-True semantics are unchanged (A23) — the
+                # same split as anchor-chain-verify's "no anchors to
+                # verify" guard. A missing or empty journal previously
+                # printed "AUDIT OK: 0 event(s)" and exited 0. A journal
+                # holding only an incomplete trailing fragment is the
+                # same case: no complete event was verified.
+                if args.show_chain:
+                    # The view is a diagnostic for the empty journal:
+                    # draw it, then fail, so the ERROR line and exit 1
+                    # stand. A failure to draw the view must not mask
+                    # the vacuous-verification error itself.
+                    try:
+                        _print_journal_chain(
+                            args.journal, show_all=args.all,
+                            summary_printed=False,
+                        )
+                    except Exception as exc:
+                        print(
+                            f"NOTE: journal chain view unavailable: {exc}",
+                            file=sys.stderr,
+                        )
+                if report["fragment_bytes"]:
+                    print(
+                        "ERROR: no complete audit events to verify: "
+                        "journal holds only an incomplete trailing "
+                        f"fragment ({report['fragment_bytes']} byte(s))",
+                        file=sys.stderr,
+                    )
+                else:
+                    print(
+                        "ERROR: no audit events to verify: journal is "
+                        "missing or empty",
+                        file=sys.stderr,
+                    )
+                return 1
             print(f"AUDIT OK: {report['events']} event(s)")
             if report["fragment_bytes"]:
                 print(

@@ -337,6 +337,44 @@ def test_run_once_bootstrap_anchors_current_head(tmp_path):
     assert decision["record"]["end_seq"] == 1
 
 
+def test_run_once_prepared_never_broadcast_reports_already_prepared(tmp_path):
+    """A20: with broadcast disabled (the default), a head that was only
+    prepared must not be reported as already-anchored — nothing was
+    ever sent to the chain. Fails on the pre-fix code, which reported
+    "already-anchored" for the pending record."""
+    journal = tmp_path / "audit.jsonl"
+    append_audit_event(journal, "test", "first")
+    publisher = Publisher(_config(tmp_path))
+    first = publisher.run_once()
+    assert first["action"] == "anchored"
+    assert first["record"]["status"] == "pending"
+    assert first["record"]["txid"] is None
+    second = publisher.run_once()
+    assert second["action"] == "none"
+    assert second["reason"] == "already-prepared"
+    assert second["record"]["status"] == "pending"
+    assert second["record"]["txid"] is None
+    assert len(_read_store(tmp_path)["anchors"]) == 1
+
+
+def test_run_once_broadcast_head_still_reports_already_anchored(tmp_path):
+    """A20, other side: a head that was actually broadcast still
+    reports "already-anchored" — the new reason is only for records
+    that never reached the chain."""
+    journal = tmp_path / "audit.jsonl"
+    append_audit_event(journal, "test", "first")
+    stub = _StubBroadcaster()
+    publisher = Publisher(_config(tmp_path, broadcast=True), broadcaster=stub)
+    first = publisher.run_once()
+    assert first["action"] == "anchored"
+    assert first["record"]["status"] == "broadcast"
+    assert first["record"]["txid"] is not None
+    second = publisher.run_once()
+    assert second["action"] == "none"
+    assert second["reason"] == "already-anchored"
+    assert second["record"]["status"] == "broadcast"
+
+
 def test_run_once_new_acceptance_triggers_before_interval(tmp_path):
     journal = tmp_path / "audit.jsonl"
     append_audit_event(journal, "test", "first")

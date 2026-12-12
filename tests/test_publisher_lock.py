@@ -254,5 +254,7 @@ def test_run_once_reentry_does_not_deadlock(tmp_path):
     assert first["action"] == "anchored"
     second = publisher.run_once()
     assert second["action"] == "none"
-    assert second["reason"] == "already-anchored"
+    # Broadcast is disabled here, so the head was only prepared, never
+    # broadcast (finding A20): "already-prepared", not "already-anchored".
+    assert second["reason"] == "already-prepared"
     assert len(_read_store(tmp_path)["anchors"]) == 1

@@ -1247,7 +1247,11 @@ class Publisher:
         Returns ``{"action": "anchored"|"none", "reason": ..., "record": ...}``.
         Anchors when a new acceptance landed since the last anchor, or
         when the checkpoint interval elapsed since the last anchor, or
-        (bootstrap) when no anchor exists yet. Otherwise a no-op. A
+        (bootstrap) when no anchor exists yet. Otherwise a no-op. A head
+        whose record was only prepared — broadcast disabled, so the
+        payload was recorded locally but never sent — reports reason
+        ``"already-prepared"``; ``"already-anchored"`` is reserved for
+        a head whose record was actually broadcast. A
         malformed or unverifiable journal raises :class:`PublisherError`
         — the scheduler never silently skips a broken journal. A
         broadcast failure does NOT raise here: the anchor is already
@@ -1294,8 +1298,9 @@ class Publisher:
                 )
         if last is not None and last["head_hash"] == head_hash:
             # A pending record whose broadcast failed is retried here:
-            # without this, the scheduler would report "already-anchored"
-            # forever and the anchor would never reach the chain.
+            # without this, the scheduler would report the head as
+            # already handled forever and the anchor would never reach
+            # the chain.
             if self.config.broadcast_enabled and last["status"] == "pending":
                 record = self.build_checkpoint(
                     reason=last["reason"], raise_on_broadcast_failure=False
@@ -1306,7 +1311,18 @@ class Publisher:
                     "record": record,
                     "broadcast_error": record.pop("broadcast_error", None),
                 }
-            return {"action": "none", "reason": "already-anchored", "record": dict(last)}
+            # "already-anchored" is reserved for a head that was actually
+            # broadcast (status "broadcast", txid set). A merely prepared
+            # record — broadcast disabled, or broadcast not yet attempted
+            # — is "already-prepared": it was recorded locally but never
+            # reached the chain, and calling it anchored would mislead
+            # automation and operators (finding A20).
+            reason = (
+                "already-anchored"
+                if last["status"] == "broadcast"
+                else "already-prepared"
+            )
+            return {"action": "none", "reason": reason, "record": dict(last)}
 
         if last is None:
             record = self.build_checkpoint(

@@ -346,8 +346,11 @@ DRY RUN: broadcast disabled — payloads prepared, nothing broadcast.
 And `state/anchors.json` holds one record with `"status":
 "pending"` and `"txid": null`, covering `start_seq: 1` to
 `end_seq: 2`. Running the same command again reports
-`"action": "none", "reason": "already-anchored"` — the same
-head is never anchored twice.
+`"action": "none", "reason": "already-prepared"` — the same
+head is never prepared twice, and it is *not* reported as anchored:
+with broadcast disabled nothing was ever sent to the chain, so
+`"already-anchored"` is reserved for a head whose record was
+actually broadcast.
 
 **Common mistake:** leaving out `--manifest` and `--public-key`
 fails with:

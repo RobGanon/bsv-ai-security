@@ -896,16 +896,71 @@ class BlockFetcher(Protocol):
 RequestFn = Callable[[str, str], tuple[int, bytes]]
 
 
+# Largest HTTP response body the fetchers will accept (A38). WoC block
+# bodies are small JSON (header + txid list); a body larger than this
+# is a misbehaving endpoint, not chain data. The cap bounds memory
+# against an unbounded stream and is deliberately far above any
+# Teratestnet block. A body over the cap fails closed with a clear
+# error; a mainnet block whose tx list exceeds the cap is refused
+# rather than read unbounded.
+MAX_RESPONSE_BYTES = 32 * 1024 * 1024
+
+
+class SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Follow redirects only to the same host, without a scheme downgrade.
+
+    urllib follows redirects to any host by default. The SPV layer
+    already trusts a single endpoint, so a redirect must not silently
+    move a fetch to an attacker host (A38). A redirect is allowed only
+    to the same hostname, over https — or over http when the host is
+    loopback, matching validate_woc_base_url's policy. Anything else
+    raises URLError, which the fetchers report as a failed request.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = urllib.parse.urlparse(
+            urllib.parse.urljoin(req.full_url, newurl)
+        )
+        origin = urllib.parse.urlparse(req.full_url)
+        host_ok = target.hostname == origin.hostname
+        scheme_ok = target.scheme == "https" or (
+            target.scheme == "http"
+            and (target.hostname or "") in ("127.0.0.1", "localhost")
+        )
+        if not host_ok or not scheme_ok:
+            raise urllib.error.URLError(
+                f"refusing redirect from {req.full_url} to {newurl}: "
+                "cross-host or scheme-downgrade redirect"
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def build_fetch_opener() -> urllib.request.OpenerDirector:
+    """Build a fetcher opener with the same-host redirect policy (A38)."""
+    return urllib.request.build_opener(SameHostRedirectHandler())
+
+
+def read_capped_body(resp, url: str) -> bytes:
+    """Read one response body, refusing bodies over MAX_RESPONSE_BYTES."""
+    body = resp.read(MAX_RESPONSE_BYTES + 1)
+    if len(body) > MAX_RESPONSE_BYTES:
+        raise ConnectionError(
+            f"response from {url} exceeds {MAX_RESPONSE_BYTES} bytes"
+        )
+    return body
+
+
 def _urllib_get(method: str, url: str) -> tuple[int, bytes]:
     req = urllib.request.Request(url, method=method)
     # WoC-TTN rejects the default "Python-urllib/..." User-Agent with 403
     # (verified live 2026-10-16). Identify the client honestly.
     req.add_header("User-Agent", "sealrun/1.0")
+    opener = build_fetch_opener()
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return resp.status, resp.read()
+        with opener.open(req, timeout=60) as resp:
+            return resp.status, read_capped_body(resp, url)
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
+        return exc.code, read_capped_body(exc, url)
     except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
         raise ConnectionError(f"request to {url} failed: {exc}") from exc
 

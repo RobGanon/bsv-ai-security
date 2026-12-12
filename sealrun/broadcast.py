@@ -41,7 +41,11 @@ from typing import Callable, Protocol
 
 from .anchor import decode_anchor_payload
 from .bsv import PrivKey, Tx, sats_from_btc_decimal, validate_network
-from .spv import validate_woc_base_url
+from .spv import (
+    build_fetch_opener,
+    read_capped_body,
+    validate_woc_base_url,
+)
 
 # Default Teratestnet WhatsOnChain (WoC v1 compatible).
 WOC_TTN_BASE = "https://api.woc-ttn.bsvblockchain.tech/v1/bsv/test"
@@ -138,11 +142,14 @@ def _urllib_request(method: str, url: str, body: bytes | None) -> tuple[int, byt
     req.add_header("User-Agent", "sealrun/1.0")
     if body is not None:
         req.add_header("Content-Type", "application/json")
+    # Same-host redirects + capped reads, shared with spv._urllib_get
+    # (A38 sibling: this fetcher carries the signed anchor tx).
+    opener = build_fetch_opener()
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            return resp.status, resp.read()
+        with opener.open(req, timeout=60) as resp:
+            return resp.status, read_capped_body(resp, url)
     except urllib.error.HTTPError as exc:
-        return exc.code, exc.read()
+        return exc.code, read_capped_body(exc, url)
     except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
         raise ConnectionError(f"request to {url} failed: {exc}") from exc
 

@@ -235,6 +235,88 @@ def test_urllib_request_sends_sealrun_user_agent():
     assert seen["ua"] == "sealrun/1.0"
     assert "Python-urllib" not in seen["ua"]
 
+
+def test_urllib_request_refuses_cross_host_redirect():
+    """Regression (A38 sibling): broadcast's fetcher also followed
+    redirects to any host. Same-host rule shared with spv._urllib_get."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from sealrun.broadcast import _urllib_request
+
+    class Target(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b"{}"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    target = HTTPServer(("127.0.0.2", 0), Target)
+    t_thread = threading.Thread(target=target.serve_forever, daemon=True)
+    t_thread.start()
+    try:
+        class Redirector(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header(
+                    "Location",
+                    f"http://127.0.0.2:{target.server_port}/",
+                )
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        source = HTTPServer(("127.0.0.1", 0), Redirector)
+        s_thread = threading.Thread(target=source.serve_forever, daemon=True)
+        s_thread.start()
+        try:
+            with pytest.raises(ConnectionError, match="redirect"):
+                _urllib_request(
+                    "GET", f"http://127.0.0.1:{source.server_port}/", None
+                )
+        finally:
+            source.shutdown()
+            source.server_close()
+    finally:
+        target.shutdown()
+        target.server_close()
+
+
+def test_urllib_request_refuses_oversize_response():
+    """Regression (A38 sibling): broadcast's fetcher read bodies unbounded."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from sealrun.broadcast import _urllib_request
+    from sealrun.spv import MAX_RESPONSE_BYTES
+
+    class Big(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(MAX_RESPONSE_BYTES + 1))
+            self.end_headers()
+            self.wfile.write(b"x" * (MAX_RESPONSE_BYTES + 1))
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Big)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(ConnectionError, match="exceeds"):
+            _urllib_request(
+                "GET", f"http://127.0.0.1:{server.server_port}/", None
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+
 class FakeTransport:
     """Canned WoC-TTN responses: prev-tx fetch + broadcast."""
 

@@ -2398,7 +2398,8 @@ def main(argv=None):
                    "checkpoint against the named network's cash-DAA "
                    "parameters (Finding B). Only 'mainnet' has a "
                    "confirmed parameter set; other chains keep "
-                   "linkage + proof-of-work only.")
+                   "linkage + proof-of-work + the checkpoint-anchored "
+                   "target ceiling (Finding A12).")
     p.add_argument("--woc-base", default=WOC_TTN_BASE,
                    help="WhatsOnChain base URL for --spv / --anchor-sig "
                    "chain data (default: Teratestnet)")

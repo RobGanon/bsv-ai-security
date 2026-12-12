@@ -848,6 +848,49 @@ def test_verify_v2_accepts_when_inclusion_and_header_chain_agree(tmp_path):
     anchor, tx_json = synthetic_anchor(journal)
     fetcher = _SplitViewFetcher(anchor["txid"], split=False)
 
+    # The header-chain verdict is stubbed here, not walked: the
+    # fabricated block both checks see declares trivial bits
+    # (0x207FFFFF), which the real walk now rejects under the
+    # checkpoint-anchored target ceiling (Finding A12) — see the
+    # companion test below. This test covers only the binding
+    # predicate (both checks agreeing on the same block accepts);
+    # the walk itself is covered in test_header_chain.py and
+    # test_a12_target_ceiling.py.
+    class AgreeingHeaderVerifier:
+        def verify_chain_for_tx(self, txid):
+            return HeaderChainResult(
+                True, txid, tip_height=36722,
+                tip_hash=fetcher.fake36722_hash,
+                checkpoint_height=36721, headers_checked=2,
+                reason="stubbed: header chain agrees with inclusion",
+            )
+
+    result = verify_v2_anchor_chain(
+        journal, [anchor], GENESIS,
+        payload_fetcher=FakePayloadFetcher({anchor["txid"]: tx_json}),
+        signature_verifier=FakeSignatureVerifier(),
+        inclusion="spv",
+        inclusion_verifier=SPVVerifier(fetcher),
+        header_verifier=AgreeingHeaderVerifier(),
+    )
+    acceptance = result["acceptance"]
+
+    assert acceptance["predicate"]["binding"] is True
+    assert acceptance["accepted"] is True
+    assert acceptance["authentication"] == AUTHENTICATION_ACCEPTED
+
+
+def test_verify_v2_withholds_when_header_chain_rejects_fabricated_bits(tmp_path):
+    # Finding A12: the fabricated block both checks see (trivial
+    # bits 0x207FFFFF, prev_hash = real checkpoint 36721) used to
+    # pass the header-chain walk, so agreement accepted it. The
+    # walk now rejects headers declaring a target more than 16x
+    # easier than the checkpoint's, so acceptance is withheld even
+    # though inclusion and the header chain agree on the block.
+    journal = make_journal(tmp_path / "journal.jsonl")
+    anchor, tx_json = synthetic_anchor(journal)
+    fetcher = _SplitViewFetcher(anchor["txid"], split=False)
+
     result = verify_v2_anchor_chain(
         journal, [anchor], GENESIS,
         payload_fetcher=FakePayloadFetcher({anchor["txid"]: tx_json}),
@@ -859,10 +902,13 @@ def test_verify_v2_accepts_when_inclusion_and_header_chain_agree(tmp_path):
             checkpoint_height=36721),
     )
     acceptance = result["acceptance"]
+    summary = result["chain"]["anchors"][0]
 
-    assert acceptance["predicate"]["binding"] is True
-    assert acceptance["accepted"] is True
-    assert acceptance["authentication"] == AUTHENTICATION_ACCEPTED
+    assert summary["header_chain_verified"] is False
+    assert "checkpoint ceiling" in summary["header_chain"]["reason"]
+    assert acceptance["predicate"]["header_chain"] is False
+    assert acceptance["accepted"] is False
+    assert acceptance["authentication"] == AUTHENTICATION_WITHHELD
 
 
 # --------------------------------------------------------------------------

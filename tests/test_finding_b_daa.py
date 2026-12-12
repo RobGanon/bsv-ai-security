@@ -329,18 +329,25 @@ def test_unfetchable_window_inputs_fail_closed(honest_chain):
     assert "fetch failed" in reason
 
 
-def test_default_mode_still_accepts_attack_chain():
-    # Pins the boundary honestly: without a DAA parameter set the
-    # walk remains linkage + PoW only (Finding B stays open for
-    # chains whose parameters are unconfirmed, e.g. Teratestnet).
+def test_default_mode_rejects_easy_bits_attack_chain():
+    # Finding A12 moved this boundary: without a DAA parameter
+    # set the walk is no longer linkage + PoW only. Every header
+    # above the checkpoint must now declare a target within 16x
+    # of the checkpoint's own target (the checkpoint-anchored
+    # target ceiling), so declaring the easiest legal bits above
+    # the checkpoint is rejected even though no confirmed
+    # difficulty schedule exists for the chain (e.g.
+    # Teratestnet). Exact schedule validation still requires
+    # --daa with a confirmed parameter set.
     def attack_bits(chain, h):
         if h <= CHECKPOINT_HEIGHT:
             return _honest_bits(chain, h)
         return TOY.pow_limit_bits
 
     chain = _build_chain(attack_bits)
-    ok, _checked, _reason = _verify(chain, daa=None)
-    assert ok
+    ok, _checked, reason = _verify(chain, daa=None)
+    assert not ok
+    assert "checkpoint ceiling" in reason
 
 
 def test_header_chain_daa_mode(honest_chain):

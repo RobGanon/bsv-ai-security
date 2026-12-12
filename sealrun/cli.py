@@ -3116,6 +3116,13 @@ def main(argv=None):
             # the exit code must not read a FAILED line as success.
             chain_result = result.get("chain", result)
             failed = not chain_result.get("verified")
+            # A15: the aggregate top-level `verified` is the conjunction
+            # of every check actually applied (each apply_* helper folds
+            # its outcome into it), so a failed on-chain check fails
+            # the process here even if a future check is not listed
+            # in the per-flag lines below. Exit code unchanged for all
+            # checks listed there: they already fail closed.
+            failed = failed or not result.get("verified", True)
             if "payload_binding_verified" in result:
                 failed = failed or not result.get("payload_binding_verified")
             if args.spv:

@@ -22,6 +22,7 @@ fixed but no test proves it. *open* = not fixed.
 | **A6** | The launcher does not forward the caller's environment to the child (only `PATH` is carried over) | `::test_a6_launcher_does_not_forward_the_parent_environment`, `::test_a6_launcher_child_does_not_see_parent_secrets` |
 | **A7** | `sealrun publish --broadcast` exits non-zero when the broadcast fails | `::test_a7_publish_broadcast_exits_non_zero_when_the_broadcast_fails` |
 | **A10** | BEEF transactions: the txid is the hash of the raw bytes, and non-canonical CompactSize encodings are rejected | `tests/test_beef.py::test_parse_beef_rejects_noncanonical_varint`, `::test_parse_beef_rejects_txid_that_does_not_match_raw_bytes` |
+| **A15** | Aggregate `verified` is the conjunction of the checks actually applied: every `apply_*` helper (SPV/BUMP/BEEF inclusion, header chain, anchor signatures, payload binding) folds its outcome into top-level `verified`, in both the plain and journal result shapes, and `anchor-chain-verify` also fails the process on a false aggregate; the initial `chain_inclusion_verified: False` still means "not yet checked", so local-only verification keeps `verified: True` | `tests/test_a15_aggregate_verified.py` — 12 tests (failed SPV/header-chain/signatures/binding/BUMP/BEEF each flip the aggregate, plain shape, passing checks keep it True, CLI stdout `verified: false` on failed SPV with exit 1) |
 | **N2** | The launcher carries `PATH` into the child, so a command found only on `PATH` still launches by name; the `launch()` docstring now describes this | `::test_n2_launch_finds_a_command_by_name_via_path`, `::test_n2_child_environment_carries_path_only` |
 | **N3** | A non-ASCII-digit TOTP code fails closed instead of raising `TypeError` out of the CLI | `::test_n3_non_ascii_totp_code_fails_closed_without_raising`, `::test_n3_non_ascii_totp_code_does_not_escape_as_an_exception` |
 | **N4** | The BUMP varint reader rejects non-canonical CompactSize, consistent with the transaction and envelope readers | `::test_n4_bump_rejects_noncanonical_varint` (3 cases), `::test_n4_beef_envelope_with_a_noncanonical_bump_is_rejected` |
@@ -54,7 +55,7 @@ fixed but no test proves it. *open* = not fixed.
 
 ## Still open (from the 2026-10-21 independent review)
 
-A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22,
+A11, A12, A13, A14, A16, A17, A18, A19, A20, A21, A22,
 A23, A24, A25, A27, A28, A29, A30, A34,
 A35, A36, A37, A38.
 (A8 accepted with a written rationale and A9 fixed in round 3 — see

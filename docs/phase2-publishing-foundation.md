@@ -4,13 +4,13 @@ This branch adds the first code foundation for the Phase 2 publishing design. It
 
 ## Implemented
 
-- `sealrun.publishing.PublishingConfig` and `load_publishing_config()` validate a testnet-only configuration.
+- `sealrun.publishing.PublishingConfig` and `load_publishing_config()` validate a publishing configuration: testnet by default, mainnet only together with the separate confirmation value `SEALRUN_BSV_MAINNET_CONFIRM=I_UNDERSTAND_MAINNET_RISK`.
 - The backend selection is explicit: `provider` or `node`.
 - Provider endpoints must use HTTPS. Node RPC may use HTTP only on loopback; remote node RPC requires HTTPS.
 - Credentials embedded in endpoint URLs are rejected. Configuration representations redact tokens, credentials, and endpoint URLs.
 - Fee rate and maximum fee must be positive integers.
 - Typed protocol interfaces define the future provider/node adapter, independent verifier source, and signer boundary.
-- Unit tests cover mainnet rejection, backend validation, transport safeguards, redaction, and fee policy.
+- Unit tests cover the mainnet confirmation gate (rejected without the confirmation value, accepted with it), backend validation, transport safeguards, redaction, and fee policy.
 
 ## Configuration examples
 
@@ -36,7 +36,7 @@ export SEALRUN_BSV_NODE_RPC_USERNAME='operator'
 export SEALRUN_BSV_NODE_RPC_PASSWORD='set-outside-the-repository'
 ```
 
-These examples are illustrative only. No adapter consumes these settings yet. Do not paste real credentials into source files, issues, pull requests, or chat. Do not use mainnet values; the configuration loader rejects any network except `testnet`.
+These examples are illustrative only. No adapter consumes these settings yet. Do not paste real credentials into source files, issues, pull requests, or chat. Mainnet values are accepted only together with the explicit confirmation value `SEALRUN_BSV_MAINNET_CONFIRM=I_UNDERSTAND_MAINNET_RISK`; without it, mainnet is rejected. Testnet remains the default, and mainnet must never be enabled by a single variable or by accident.
 
 ## Important limits
 
@@ -44,7 +44,7 @@ These examples are illustrative only. No adapter consumes these settings yet. Do
 - `load_publishing_config` does not prove that an endpoint is really a BSV testnet endpoint. Before any network call, a future adapter must verify the configured network identity against trusted chain parameters and fail closed.
 - No private-key field exists in the configuration. Signing belongs behind the `Signer` protocol and should preferably be performed by an offline or external signer.
 - No transaction is created or broadcast by this code. No on-chain inclusion or confirmation claim can be made.
-- Mainnet must remain blocked pending a separate security review and explicit approval.
+- Mainnet publishing is gated by the explicit confirmation value `SEALRUN_BSV_MAINNET_CONFIRM=I_UNDERSTAND_MAINNET_RISK` (see `sealrun/publishing.py: MAINNET_CONFIRM_VALUE`); it must never be enabled by a single variable or by accident. This supersedes the earlier "mainnet blocked" position: the loader accepts mainnet with the confirmation literal, and testnet remains the default.
 
 ## Next implementation stage
 

@@ -696,12 +696,21 @@ class Publisher:
                 return record
         return None
 
-    def _rederive_payload(self, anchors: list[dict], index: int) -> str | None:
+    def _rederive_payload(
+        self, anchors: list[dict], index: int, events: list[dict] | None = None
+    ) -> str | None:
         """Re-derive the anchor payload the record at ``index`` claims.
 
         Returns the journal-derived payload hex, or None when it cannot
         be derived. A None result means "not confirmable", not "error":
         the caller treats an unconfirmable record as tampered.
+
+        ``events`` is the caller's already-read journal snapshot; when
+        given it is passed to :func:`create_anchor_payload` so the
+        re-derivation reads the same snapshot as the rest of the
+        checkpoint instead of re-reading the journal from disk (A19:
+        a concurrent append between the two reads used to make the
+        derived head disagree with the head the caller computed).
 
         The chain position comes from the broadcast record that precedes
         ``anchors[index]``: an anchor for a head was built with
@@ -740,13 +749,21 @@ class Publisher:
                 manifests=self._load_manifests(),
                 public_key=self.config.public_key,
                 end_seq=end_seq,
+                events=events,
             )
         except VerificationError:
             return None
         return fields["payload_hex"]
 
-    def _verify_broadcast_chain(self, anchors: list[dict]) -> None:
+    def _verify_broadcast_chain(
+        self, anchors: list[dict], events: list[dict] | None = None
+    ) -> None:
         """Re-derive every broadcast record from the journal, in order.
+
+        ``events`` is the caller's already-read journal snapshot; when
+        given it is passed to :func:`create_anchor_payload` so the
+        chain verification reads the same snapshot as the rest of the
+        checkpoint instead of re-reading the journal from disk (A19).
 
         The record store is attacker-writable in the threat model, so
         no stored record is believed on its own fields — least of all
@@ -798,6 +815,7 @@ class Publisher:
                     manifests=manifests,
                     public_key=self.config.public_key,
                     end_seq=end_seq,
+                    events=events,
                 )
             except VerificationError as exc:
                 raise PublisherError(
@@ -902,8 +920,13 @@ class Publisher:
 
         # The stored broadcast chain is verified against the journal
         # before anything in the store is acted on (dedupe or chain
-        # predecessor): see _verify_broadcast_chain.
-        self._verify_broadcast_chain(anchors)
+        # predecessor): see _verify_broadcast_chain. Every derivation
+        # in this checkpoint reuses the single snapshot read above
+        # (``events``) instead of re-reading the journal: a concurrent
+        # append used to make the re-derived head disagree with the
+        # head computed here and abort with a spurious "internal
+        # error" (A19).
+        self._verify_broadcast_chain(anchors, events)
 
         # Dedupe: same head already anchored -> return it, never duplicate.
         #
@@ -924,7 +947,7 @@ class Publisher:
                 continue
             if record["status"] not in ("pending", "broadcast"):
                 continue
-            rederived = self._rederive_payload(anchors, index)
+            rederived = self._rederive_payload(anchors, index, events)
             if rederived != record.get("payload_hex"):
                 raise PublisherError(
                     "anchor record store is inconsistent with the journal: the "
@@ -961,9 +984,14 @@ class Publisher:
             start_seq = 1
             prev_txid = self.config.genesis_txid.lower()
 
-        # create_anchor_payload re-verifies the journal and enforces
-        # acceptance binding (fail-closed). start_seq > end_seq (journal
+        # create_anchor_payload derives from the single journal
+        # snapshot read above (``events``) and enforces acceptance
+        # binding (fail-closed). start_seq > end_seq (journal
         # truncated below the last broadcast anchor) raises there.
+        # The head check below is now provably consistent — payload
+        # and head come from the same snapshot — but it stays as a
+        # guard against a future refactor reintroducing a second
+        # read: a genuinely inconsistent store still fails closed.
         try:
             fields = create_anchor_payload(
                 self.config.journal,
@@ -971,6 +999,7 @@ class Publisher:
                 prev_txid=prev_txid,
                 manifests=self._load_manifests(),
                 public_key=self.config.public_key,
+                events=events,
             )
         except VerificationError as exc:
             raise PublisherError(f"anchor creation refused: {exc}") from exc
@@ -1307,7 +1336,7 @@ class Publisher:
         # created_at lies in the future cannot be trusted to suppress
         # a scheduled anchor, so it fails closed instead of silently
         # returning "interval-not-elapsed".
-        self._verify_broadcast_chain(anchors)
+        self._verify_broadcast_chain(anchors, events)
         if last is not None and last["status"] == "superseded":
             raise PublisherError(
                 "anchor record store is inconsistent: last anchor is "
@@ -1320,7 +1349,7 @@ class Publisher:
                 "scheduler state"
             )
         if last is not None and last["status"] in ("pending", "broadcast"):
-            rederived = self._rederive_payload(anchors, len(anchors) - 1)
+            rederived = self._rederive_payload(anchors, len(anchors) - 1, events)
             if rederived != last.get("payload_hex"):
                 raise PublisherError(
                     "anchor record store is inconsistent with the "

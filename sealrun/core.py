@@ -1420,6 +1420,37 @@ def _read_all_fd(fd: int) -> bytes:
     return b"".join(chunks)
 
 
+def _refuse_symlinked_existing_ancestor(parent: Path) -> None:
+    """Raise if any existing component of ``parent`` is a symlink.
+
+    Only components that exist are inspected: anything below the first
+    missing component is created by mkdir() under a verified real
+    directory. This is a pre-check only — the component-wise traversal
+    in _open_parent_dir_fd() remains the enforcement, so a swap between
+    this check and the mkdir is still refused afterwards; it just cannot
+    have created directories through a pre-existing symlinked ancestor
+    first (A13 follow-up).
+    """
+    parts = parent.parts
+    start = 1 if parent.is_absolute() else 0
+    current = Path(parent.anchor or ".")
+    for part in parts[start:]:
+        current = current / part
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise VerificationError(
+                f"cannot inspect audit journal directory {current}: {exc}"
+            ) from exc
+        if stat.S_ISLNK(info.st_mode):
+            raise VerificationError(
+                f"audit journal directory component {part!r} is a symlink; "
+                "refusing to follow it"
+            )
+
+
 def _ensure_journal_parent(journal: Path, *, create_parent: bool) -> list[Path]:
     """Create the parent if allowed; return the directories that were created."""
     parent = journal.parent
@@ -1427,6 +1458,14 @@ def _ensure_journal_parent(journal: Path, *, create_parent: bool) -> list[Path]:
         if not parent.is_dir():
             raise VerificationError("audit journal directory must already exist")
         return []
+    # Refuse before creating anything when an existing ancestor is a
+    # symlink: mkdir(parents=True) below would otherwise follow it and
+    # create directories inside the attacker's target before the
+    # traversal refuses the append. Moving the mkdir after the traversal
+    # cannot fix this on its own — the traversal needs the parent to
+    # exist, and mkdir() follows a pre-existing symlinked ancestor
+    # whenever it runs — so the check happens here, before the mkdir.
+    _refuse_symlinked_existing_ancestor(parent)
     missing: list[Path] = []
     current = parent
     while not current.exists():

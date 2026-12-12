@@ -161,8 +161,12 @@ still in progress.
   the locked fd, but `verify_audit_journal` / `read_journal_prefix`
   still read by path and returned an attacker's journal. Fixed in
   batch-1 triage (component-wise `O_NOFOLLOW` traversal for every
-  journal open; descriptor reads for every journal read path; false
-  comment corrected) — see `STATUS.md`, "Batch 1 triage — A13/A14".
+  journal open; descriptor reads for every journal read path,
+  including the proof-bundle pack step; false comment corrected) —
+  see `STATUS.md`, "Batch 1 triage — A13/A14". Behaviour change
+  (intended posture, noted for the release notes): a legitimate
+  journal under a symlinked ancestor (e.g. a symlinked home
+  directory) is now refused instead of followed.
 
 ## Known limitations (please don't re-report these as findings)
 

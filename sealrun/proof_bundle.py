@@ -31,6 +31,8 @@ from .bsv import PrivKey
 from .core import (
     VerificationError,
     _no_duplicate_object,
+    _open_journal_fd,
+    _read_all_fd,
     load_public_key,
     verify_audit_journal,
     verify_manifest,
@@ -139,7 +141,23 @@ def create_bundle(
         if journal_path.is_symlink() or not journal_path.is_file():
             raise VerificationError(f"journal file not found: {journal_path}")
         journal_events = verify_audit_journal(journal_path)
-        journal_bytes = journal_path.read_bytes()
+        # Read the bytes from the descriptor, not the path: a swap
+        # between the verification above and a by-path read could bundle
+        # a different file than the one just verified (A14 follow-up).
+        # _open_journal_fd re-runs the component-wise traversal, so a
+        # symlinked parent/ancestor is refused here too; a journal that
+        # vanished in between fails closed instead of reading a
+        # replacement.
+        try:
+            journal_fd = _open_journal_fd(journal_path)
+        except FileNotFoundError as exc:
+            raise VerificationError(
+                f"journal file not found: {journal_path}"
+            ) from exc
+        try:
+            journal_bytes = _read_all_fd(journal_fd)
+        finally:
+            os.close(journal_fd)
 
     anchor_verified = False
     anchor_txid = None

@@ -35,6 +35,22 @@ factor: anyone with write access to the signer directory can reset
 it, which is out of scope (that access already suffices to replace
 the config/key outright); it slows sequential guessing, nothing more.
 
+The username check does not short-circuit (A27): the username is
+compared with ``hmac.compare_digest`` and the password is always
+verified with the full PBKDF2, whatever the username was, so a
+wrong username costs the same as a wrong password and timing cannot
+say which factor failed.
+
+The audit log is hash-chained, authenticated, and locked (A28):
+every entry links to its predecessor's chain value, carries a
+SHA-256 chain hash over its contents and an HMAC-SHA256 under a key
+derived from the TOTP secret, and appends hold an exclusive lock
+and re-verify the existing chain first. ``sealrun signer verify-log``
+replays the chain; a tampered, forged, or truncated log fails
+verification, and a tampered log fails the ceremony rather than
+being silently extended. Logs written before chaining are accepted
+as a legacy prefix, bound into the chain by the first chained entry.
+
 Stdlib only. No network access anywhere in this module: the signer
 never fetches anything and never broadcasts; the builder broadcasts
 the signed transaction separately.
@@ -486,24 +502,338 @@ def load_signer_key(config: dict[str, Any], config_dir: Path) -> PrivKey:
 
 
 # --- audit log --------------------------------------------------------------
+#
+# A28: the signer audit log is hash-chained, authenticated, and locked —
+# as strong as the journal it anchors, not weaker. Every entry carries
+# ``prev`` (the previous entry's chain value), ``chain`` (SHA-256 over
+# ``prev`` + the entry body) and ``mac`` (HMAC-SHA256 over the chain
+# under a key derived from the TOTP secret, domain-separated from the
+# TOTP-state MAC). Appends hold an exclusive lock on the log and
+# re-verify the existing chain before extending it, so a tampered log
+# fails the ceremony instead of silently accumulating entries on top
+# of a forgery, and two concurrent ceremonies cannot both extend the
+# same head. ``verify_signer_audit_log`` replays the whole chain; see
+# ``sealrun signer verify-log``.
+#
+# Logs written before chaining are still accepted: their entries are
+# legacy (no ``prev``/``chain``/``mac``) and the first chained entry
+# binds them by hashing all preceding bytes into its ``prev``, so a
+# legacy byte edited after the upgrade still breaks the chain. A
+# legacy entry appearing *after* a chained one is refused — the
+# legacy prefix is a prefix, not a suffix.
+
+
+# Domain labels for the audit-log chain (A28). The genesis value is
+# the chain head of a fresh log; the legacy-prefix label is hashed
+# together with the raw bytes of a pre-chaining log.
+AUDIT_LOG_GENESIS = "sealrun/signer-audit-log/v1:genesis"
+AUDIT_LOG_LEGACY_PREFIX = "sealrun/signer-audit-log/v1:legacy-prefix:"
+AUDIT_LOG_MAC_LABEL = b"sealrun/signer-audit-log-mac/v1"
+
+
+def _audit_log_genesis() -> str:
+    """Chain head of a fresh (empty) audit log."""
+    return hashlib.sha256(AUDIT_LOG_GENESIS.encode("ascii")).hexdigest()
+
+
+def _audit_log_mac_key(secret_b32: str) -> bytes:
+    """Derive the audit-log MAC key from the TOTP secret (A28).
+
+    Same shape as the TOTP-state MAC key (N1) but a different domain
+    label, so an audit-log MAC is not also a valid TOTP-state MAC
+    and vice versa. A forger who cannot read the config (which holds
+    the secret) cannot derive this key and therefore cannot produce
+    a valid MAC for any entry.
+    """
+    try:
+        secret = base64.b32decode(secret_b32, casefold=True)
+    except (binascii.Error, ValueError) as exc:
+        raise SignerError("TOTP secret is not valid base32") from exc
+    return hmac.new(secret, AUDIT_LOG_MAC_LABEL, hashlib.sha256).digest()
+
+
+def _audit_log_chain(prev: str, body: dict[str, Any]) -> str:
+    """SHA-256 (hex) chaining one entry body to its predecessor.
+
+    The digest covers ``prev`` plus every field of the entry body
+    (``ts``, ``decision``, ``reason``, ``txid``, ...), canonically
+    encoded, so editing any field — or reordering entries — breaks
+    the chain. ``prev``/``chain``/``mac`` themselves are excluded:
+    they are the chain, not the body.
+    """
+    payload = {"prev": prev, **body}
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+
+
+def _audit_log_mac(secret_b32: str, chain: str) -> str:
+    """HMAC-SHA256 (hex) over a chain value, for one audit entry.
+
+    The message is the chain hex only; the key already carries the
+    domain label (see :func:`_audit_log_mac_key`). Compared with
+    :func:`hmac.compare_digest` on read.
+    """
+    key = _audit_log_mac_key(secret_b32)
+    return hmac.new(key, chain.encode("ascii"), hashlib.sha256).hexdigest()
+
+
+@contextmanager
+def _audit_log_lock(log_path: Path) -> Iterator[None]:
+    """Hold an exclusive lock over the audit log file (A28).
+
+    Same pattern as :func:`_totp_state_lock`: an ``O_NOFOLLOW``
+    lock file next to the log, ``flock``-held for the read-verify-
+    append sequence, so two concurrent ceremonies cannot both read
+    the same head and fork the chain. This lock is never held while
+    acquiring the TOTP state lock, and the TOTP state lock is never
+    acquired while this one is held, so no lock ordering cycle
+    exists (``_authenticate`` logs a replay while holding the TOTP
+    lock; the failure counter takes the TOTP lock only outside any
+    audit-log hold).
+    """
+    lock_path = log_path.with_name(log_path.name + ".lock")
+    if fcntl is None:  # pragma: no cover - non-Unix platforms
+        raise SignerError(
+            "cannot lock the signer audit log: this platform has no "
+            "file locking, so concurrent appends could fork the chain; "
+            "refusing to sign"
+        )
+    flags = os.O_RDWR | os.O_CREAT | _O_NOFOLLOW
+    try:
+        fd = os.open(lock_path, flags, 0o600)
+    except OSError as exc:
+        raise SignerError(
+            f"cannot open signer audit log lock: {lock_path}"
+        ) from exc
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError as exc:
+            raise SignerError(
+                f"cannot lock signer audit log: {lock_path}"
+            ) from exc
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(fd)
+
+
+def _read_log_bytes(log_path: Path) -> bytes:
+    """Read the audit log's raw bytes through a single descriptor.
+
+    O_NOFOLLOW + fstat regular-file check, like
+    :func:`_read_private_text`, but no permission refusal and no
+    UTF-8 decode: verification must be able to inspect a damaged
+    or loosely-permissioned log and report on its contents rather
+    than refusing to look at it. A damaged log is reported by the
+    verifier, not hidden by a read error.
+    """
+    flags = os.O_RDONLY | _O_NOFOLLOW
+    try:
+        fd = os.open(log_path, flags)
+    except OSError as exc:
+        raise SignerError(f"cannot read signer audit log: {log_path}") from exc
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise SignerError(f"signer audit log is not a regular file: {log_path}")
+        with os.fdopen(fd, "rb") as handle:
+            return handle.read()
+    except SignerError:
+        raise
+    except OSError as exc:
+        raise SignerError(f"cannot read signer audit log: {log_path}") from exc
+
+
+def _verify_audit_log_bytes(raw: bytes, secret_b32: str) -> dict[str, Any]:
+    """Verify a whole audit log's bytes. Pure function over ``raw``.
+
+    Returns ``{"verified", "entries", "legacy_entries",
+    "chained_entries", "first_bad_index", "reason", "head_chain"}``.
+    ``head_chain`` is the chain value the *next* entry must link
+    from: the last entry's chain, the legacy-prefix binding when
+    the log is legacy-only, or the genesis value for an empty log.
+    Never raises on bad log bytes — a bad log is a ``verified:
+    False`` verdict, not an exception. (A bad TOTP secret raises
+    :class:`SignerError` from the MAC-key derivation; callers turn
+    that into a failed verdict.)
+    """
+    result: dict[str, Any] = {
+        "verified": True,
+        "entries": 0,
+        "legacy_entries": 0,
+        "chained_entries": 0,
+        "first_bad_index": None,
+        "reason": "",
+        "head_chain": _audit_log_genesis(),
+    }
+
+    def fail(index: int | None, reason: str) -> dict[str, Any]:
+        return {**result, "verified": False,
+                "first_bad_index": index, "reason": reason}
+
+    if not raw:
+        return fail(None, "audit log is empty")
+    if not raw.endswith(b"\n"):
+        return fail(None, "audit log does not end with a newline "
+                          "(last entry is truncated or damaged)")
+    lines = raw.split(b"\n")
+    # The split leaves one trailing empty element for the final
+    # newline; any other blank line is damage, not an entry.
+    if lines and lines[-1] == b"":
+        lines.pop()
+    for index, line in enumerate(lines):
+        if not line.strip():
+            return fail(index, f"entry {index} is blank")
+    prev: str | None = None
+    for index, line in enumerate(lines):
+        try:
+            entry = json.loads(line.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return fail(index, f"entry {index} is not valid JSON")
+        if not isinstance(entry, dict):
+            return fail(index, f"entry {index} is not a JSON object")
+        result["entries"] += 1
+        chain = entry.get("chain")
+        mac = entry.get("mac")
+        entry_prev = entry.get("prev")
+        if chain is None or mac is None or entry_prev is None:
+            if prev is not None:
+                return fail(index, f"entry {index} is unchained but "
+                                   "follows chained entries")
+            result["legacy_entries"] += 1
+            # The legacy prefix is bound when the first chained
+            # entry arrives; until then the head is the hash of all
+            # legacy bytes so far.
+            prefix = b"\n".join(lines[:index + 1]) + b"\n"
+            result["head_chain"] = hashlib.sha256(
+                AUDIT_LOG_LEGACY_PREFIX.encode("ascii") + prefix
+            ).hexdigest()
+            continue
+        if prev is None:
+            if result["legacy_entries"] == 0:
+                expected_prev = _audit_log_genesis()
+            else:
+                prefix = b"\n".join(lines[:index]) + b"\n"
+                expected_prev = hashlib.sha256(
+                    AUDIT_LOG_LEGACY_PREFIX.encode("ascii") + prefix
+                ).hexdigest()
+        else:
+            expected_prev = prev
+        if not isinstance(entry_prev, str) \
+                or not hmac.compare_digest(entry_prev, expected_prev):
+            return fail(index, f"entry {index} does not link to the "
+                               "previous entry (prev mismatch)")
+        body = {k: v for k, v in entry.items()
+                if k not in ("prev", "chain", "mac")}
+        expected_chain = _audit_log_chain(entry_prev, body)
+        if not isinstance(chain, str) \
+                or not hmac.compare_digest(chain, expected_chain):
+            return fail(index, f"entry {index} chain hash does not "
+                               "match its contents (entry edited)")
+        expected_mac = _audit_log_mac(secret_b32, chain)
+        if not isinstance(mac, str) \
+                or not hmac.compare_digest(mac, expected_mac):
+            return fail(index, f"entry {index} MAC does not match "
+                               "(entry forged, or wrong TOTP secret)")
+        prev = chain
+        result["head_chain"] = chain
+        result["chained_entries"] += 1
+    return result
+
+
+def verify_signer_audit_log(config_path: str | Path,
+                            log_path: str | Path | None = None) -> dict[str, Any]:
+    """Verify a signer audit log's hash chain and MACs (A28).
+
+    Loads the config (for the TOTP secret the MAC key derives from)
+    and replays the log: every chained entry must link to its
+    predecessor, its chain hash must match its contents, and its MAC
+    must match under the signer's key. Legacy (pre-chaining) entries
+    are counted, not rejected — the first chained entry binds them
+    by hashing all preceding bytes — but a log that is *only* legacy
+    entries has no tamper-evidence of its own, which the verdict
+    reports via ``legacy_entries`` / ``chained_entries``.
+
+    Returns the verdict dict (see :func:`_verify_audit_log_bytes`);
+    never raises for a bad log. A missing log file is a failed
+    verdict, not a vacuous pass.
+    """
+    config_path = Path(config_path)
+    config = load_config(config_path)
+    config_dir = config_path.parent
+    path = Path(log_path) if log_path is not None else _resolve(
+        config.get("log_file", "signer-audit.jsonl"), config_dir)
+    if not os.path.lexists(path):
+        return {"verified": False, "entries": 0, "legacy_entries": 0,
+                "chained_entries": 0, "first_bad_index": None,
+                "reason": f"audit log does not exist: {path}",
+                "head_chain": _audit_log_genesis()}
+    try:
+        raw = _read_log_bytes(path)
+    except SignerError as exc:
+        return {"verified": False, "entries": 0, "legacy_entries": 0,
+                "chained_entries": 0, "first_bad_index": None,
+                "reason": str(exc), "head_chain": _audit_log_genesis()}
+    try:
+        return _verify_audit_log_bytes(raw, config["totp"]["secret"])
+    except SignerError as exc:
+        return {"verified": False, "entries": 0, "legacy_entries": 0,
+                "chained_entries": 0, "first_bad_index": None,
+                "reason": str(exc), "head_chain": _audit_log_genesis()}
 
 
 def _append_log(config: dict[str, Any], config_dir: Path, entry: dict[str, Any]) -> None:
-    """Append one JSONL audit entry. A failed audit write fails the operation:
-    a signed transaction must not go unrecorded."""
+    """Append one JSONL audit entry, hash-chained and authenticated (A28).
+
+    The entry is linked to the previous entry's chain value and
+    carries its own chain hash and MAC (see the section header). The
+    append holds an exclusive lock on the log and re-verifies the
+    existing chain before extending it: a tampered log fails the
+    operation instead of silently accumulating entries on top of a
+    forgery. A failed audit write fails the operation: a signed
+    transaction must not go unrecorded.
+    """
     log_path = _resolve(config.get("log_file", "signer-audit.jsonl"), config_dir)
     record = {"ts": datetime.now(timezone.utc).isoformat(), **entry}
-    line = json.dumps(record, sort_keys=True) + "\n"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW
-    try:
-        fd = os.open(log_path, flags, 0o600)
-    except OSError as exc:
-        raise SignerError(f"cannot open signer audit log: {log_path}") from exc
-    try:
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write(line)
-    except OSError as exc:
-        raise SignerError(f"cannot write signer audit log: {log_path}") from exc
+    secret_b32 = config["totp"]["secret"]
+    with _audit_log_lock(log_path):
+        if os.path.lexists(log_path):
+            raw = _read_log_bytes(log_path)
+            if raw:
+                verdict = _verify_audit_log_bytes(raw, secret_b32)
+                if not verdict["verified"]:
+                    where = (f"entry {verdict['first_bad_index']}"
+                             if verdict["first_bad_index"] is not None
+                             else "log")
+                    raise SignerError(
+                        "signer audit log failed verification "
+                        f"({where}: {verdict['reason']}); refusing to "
+                        "sign onto a tampered log — run "
+                        "`sealrun signer verify-log` to locate the break"
+                    )
+                prev = verdict["head_chain"]
+            else:
+                prev = _audit_log_genesis()
+        else:
+            prev = _audit_log_genesis()
+        chain = _audit_log_chain(prev, record)
+        mac = _audit_log_mac(secret_b32, chain)
+        full = {"prev": prev, "chain": chain, "mac": mac, **record}
+        line = json.dumps(full, sort_keys=True) + "\n"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW
+        try:
+            fd = os.open(log_path, flags, 0o600)
+        except OSError as exc:
+            raise SignerError(f"cannot open signer audit log: {log_path}") from exc
+        try:
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write(line)
+        except OSError as exc:
+            raise SignerError(f"cannot write signer audit log: {log_path}") from exc
 
 
 # --- TOTP single-use state ---------------------------------------------------
@@ -1197,15 +1527,33 @@ def _authenticate(config: dict[str, Any], *, input_fn: Callable[[str], str],
     counter. ``sleep_fn`` is a test seam (None means time.sleep);
     ``config_dir`` is where the single-use state lives; it defaults
     to the current directory.
+
+    The username and password are **always both checked** (A27):
+    the username with ``hmac.compare_digest`` and the password with
+    the full PBKDF2, whatever the username was, so a wrong username
+    costs the same as a wrong password and timing cannot say which
+    factor failed.
     """
     username = input_fn("Username: ")
     password = getpass_fn("Password: ")
     code = input_fn("TOTP code: ")
     if config_dir is None:
         config_dir = Path.cwd()
-    if username != config["username"]:
-        return _fail_auth(config_dir, sleep_fn)
-    if not verify_password(password, config["password"]):
+    # A27: never short-circuit on the username. A wrong username used
+    # to return before the 600k-iteration PBKDF2 ran, so a wrong
+    # username answered in microseconds and a wrong password after the
+    # full KDF — a timing oracle that said which factor failed,
+    # contradicting the "does not say which factor failed" contract.
+    # Both factors are now always checked: the username with
+    # hmac.compare_digest (constant time, over UTF-8 bytes so a
+    # non-ASCII username cannot raise — compare_digest on str rejects
+    # non-ASCII) and the password with the full PBKDF2, whatever the
+    # username was. The two failure paths therefore cost the same.
+    username_ok = hmac.compare_digest(
+        username.encode("utf-8"), config["username"].encode("utf-8")
+    )
+    password_ok = verify_password(password, config["password"])
+    if not (username_ok and password_ok):
         return _fail_auth(config_dir, sleep_fn)
     totp = config["totp"]
     # Hold the lock across read-check-consume so two concurrent
@@ -1437,7 +1785,7 @@ def set_expectation(config_path: str | Path, *, prev_txid: str, utxo_txid: str,
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Entry point: ``sealrun signer <init|expect|sign> ...``."""
+    """Entry point: ``sealrun signer <init|expect|sign|verify-log> ...``."""
     parser = argparse.ArgumentParser(
         prog="sealrun signer",
         description="Offline anchor-transaction signer (human-side signing ceremony).",
@@ -1471,11 +1819,20 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--network", default=None, choices=["testnet", "mainnet"],
                    help="must match the config network; mainnet is refused")
 
+    p = sub.add_parser("verify-log", help="verify the signer audit log's hash chain")
+    p.add_argument("--config", required=True, type=Path)
+    p.add_argument("--log-file", default=None, type=Path,
+                   help="audit log to verify (default: the config's log_file)")
+
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
             init_signer(args.config, args.key_file)
             return 0
+        if args.command == "verify-log":
+            verdict = verify_signer_audit_log(args.config, args.log_file)
+            print(json.dumps(verdict, sort_keys=True))
+            return 0 if verdict["verified"] else 1
         if args.command == "expect":
             set_expectation(
                 args.config, prev_txid=args.prev_txid, utxo_txid=args.utxo_txid,

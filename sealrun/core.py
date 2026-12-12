@@ -92,9 +92,12 @@ _NONCE_RE = re.compile(r"^[0-9a-f]{32}$")
 # O_NOFOLLOW makes open(2) fail on a trailing symlink instead of following it.
 # It is Unix-only; where unavailable the per-component symlink walk in
 # _validated_entries() and the fstat() regular-file check in _open_verified_fd()
-# still apply.
+# still apply. It guards ONLY the final path component: a symlinked parent
+# or ancestor directory is still followed. The component-wise traversal in
+# _open_parent_dir_fd() is what refuses those (A13).
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 _O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
 
 
 class VerificationError(ValueError):
@@ -151,6 +154,12 @@ def pin_journal_identity(
     passed to :func:`append_v2_event` so the append path can refuse a
     replacement that happened before ``os.open``.
 
+    The parent is opened by the component-wise traversal in
+    :func:`_open_parent_dir_fd`, so a symlink at the parent or any
+    ancestor is refused here instead of silently pinning whatever it
+    points at (A13). The journal itself is then inspected and (with
+    ``create=True``) created relative to that descriptor.
+
     With ``create=True`` a missing journal is created (``O_EXCL``,
     ``O_NOFOLLOW``), fsynced, and its directory fsynced, so the pinned
     identity names a durable inode before the launch record is written.
@@ -158,24 +167,44 @@ def pin_journal_identity(
     journal = Path(os.path.abspath(os.fspath(journal)))
     parent = journal.parent
     try:
-        parent_info = os.lstat(parent)
-    except OSError as exc:
+        parent_fd, journal_name = _open_parent_dir_fd(journal)
+    except FileNotFoundError as exc:
         raise VerificationError(
             f"cannot pin the audit journal directory {parent}: {exc}"
         ) from exc
-    if stat.S_ISLNK(parent_info.st_mode) or not stat.S_ISDIR(parent_info.st_mode):
-        raise VerificationError("audit journal parent must be a real directory")
-    file_device: int | None = None
-    file_inode: int | None = None
     try:
-        file_info = os.lstat(journal)
-    except FileNotFoundError:
-        if create:
+        parent_info = os.fstat(parent_fd)
+        if not stat.S_ISDIR(parent_info.st_mode):
+            raise VerificationError("audit journal parent must be a real directory")
+        file_device: int | None = None
+        file_inode: int | None = None
+
+        def _probe_file() -> Any | None:
+            try:
+                probe_fd = os.open(
+                    journal_name,
+                    os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK,
+                    dir_fd=parent_fd,
+                )
+            except FileNotFoundError:
+                return None
+            except OSError as exc:
+                raise VerificationError(
+                    f"cannot pin the audit journal inode {journal}: {exc}"
+                ) from exc
+            try:
+                return os.fstat(probe_fd)
+            finally:
+                os.close(probe_fd)
+
+        file_info = _probe_file()
+        if file_info is None and create:
             try:
                 fd = os.open(
-                    os.fspath(journal),
+                    journal_name,
                     os.O_RDWR | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW,
                     0o644,
+                    dir_fd=parent_fd,
                 )
             except OSError as exc:
                 raise VerificationError(
@@ -185,32 +214,32 @@ def pin_journal_identity(
                 os.fsync(fd)
             finally:
                 os.close(fd)
-            _fsync_directory(parent)
             try:
-                file_info = os.lstat(journal)
+                os.fsync(parent_fd)
             except OSError as exc:
                 raise VerificationError(
-                    f"cannot pin the new audit journal inode {journal}: {exc}"
+                    f"cannot fsync directory {parent}: {exc}"
                 ) from exc
-        else:
-            file_info = None
-    except OSError as exc:
-        raise VerificationError(
-            f"cannot pin the audit journal inode {journal}: {exc}"
-        ) from exc
-    if file_info is not None:
-        if stat.S_ISLNK(file_info.st_mode) or not stat.S_ISREG(file_info.st_mode):
-            raise VerificationError(
-                "audit journal must be a regular non-symlink file"
-            )
-        file_device = file_info.st_dev
-        file_inode = file_info.st_ino
-    return JournalIdentity(
-        parent_device=parent_info.st_dev,
-        parent_inode=parent_info.st_ino,
-        file_device=file_device,
-        file_inode=file_inode,
-    )
+            file_info = _probe_file()
+            if file_info is None:
+                raise VerificationError(
+                    f"cannot pin the new audit journal inode {journal}"
+                )
+        if file_info is not None:
+            if stat.S_ISLNK(file_info.st_mode) or not stat.S_ISREG(file_info.st_mode):
+                raise VerificationError(
+                    "audit journal must be a regular non-symlink file"
+                )
+            file_device = file_info.st_dev
+            file_inode = file_info.st_ino
+        return JournalIdentity(
+            parent_device=parent_info.st_dev,
+            parent_inode=parent_info.st_ino,
+            file_device=file_device,
+            file_inode=file_inode,
+        )
+    finally:
+        os.close(parent_fd)
 
 
 def _assert_parent_identity(parent: Path, identity: JournalIdentity) -> None:
@@ -1270,6 +1299,127 @@ def _fsync_directory(path: Path) -> None:
         os.close(fd)
 
 
+def _open_parent_dir_fd(path: Path) -> tuple[int, str]:
+    """Open the parent directory of ``path`` without following any symlink.
+
+    Every component from the filesystem root down is opened with
+    ``O_DIRECTORY | O_NOFOLLOW`` and the next component is opened relative
+    to that descriptor (``openat`` style), so a symlink at *any* component
+    — the journal parent itself or any ancestor — fails the traversal
+    instead of redirecting it (A13). ``O_NOFOLLOW`` on the final open
+    alone cannot do this: it guards only the last component.
+
+    Returns ``(dir_fd, basename)``; the caller owns ``dir_fd`` and must
+    close it. ``FileNotFoundError`` propagates unchanged (a missing
+    component); any other failure raises :class:`VerificationError`.
+
+    Unix-only in effect: where ``O_NOFOLLOW`` is unavailable the
+    traversal cannot refuse symlinks and the callers' pre-checks are the
+    remaining defense.
+    """
+    abs_path = os.path.abspath(os.fspath(path))
+    parent, name = os.path.split(abs_path)
+    if not name:
+        raise VerificationError(f"invalid journal path: {path}")
+    try:
+        dir_fd = os.open("/", os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
+    except OSError as exc:
+        raise VerificationError(
+            f"cannot open journal directory {path}: {exc}"
+        ) from exc
+    try:
+        rel = os.path.relpath(parent, "/")
+        parts = [] if rel == "." else rel.split(os.sep)
+        for part in parts:
+            try:
+                next_fd = os.open(
+                    part,
+                    os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW,
+                    dir_fd=dir_fd,
+                )
+            except FileNotFoundError:
+                raise
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+                    raise VerificationError(
+                        f"journal directory component {part!r} is a symlink "
+                        "or not a directory; refusing to follow it"
+                    ) from exc
+                raise VerificationError(
+                    f"cannot open journal directory component {part!r} "
+                    f"without following symlinks: {exc}"
+                ) from exc
+            os.close(dir_fd)
+            dir_fd = next_fd
+        return dir_fd, name
+    except BaseException:
+        os.close(dir_fd)
+        raise
+
+
+def _open_journal_fd(path: Path) -> int:
+    """Open a journal for reading without following a symlink at any component.
+
+    The file is opened through :func:`_open_parent_dir_fd` and confirmed
+    by fstat() to be a regular file, so the bytes read from the returned
+    descriptor are the bytes of the journal at ``path`` — not a substitute
+    reached through a symlinked parent or ancestor (A14). The open is
+    non-blocking so a FIFO swapped in cannot block it; non-blocking mode
+    is cleared once the descriptor is confirmed to be a regular file.
+
+    ``FileNotFoundError`` propagates unchanged (a missing journal); any
+    other failure raises :class:`VerificationError`.
+    """
+    parent_fd, name = _open_parent_dir_fd(path)
+    try:
+        fd = os.open(
+            name,
+            os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK,
+            dir_fd=parent_fd,
+        )
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise VerificationError(
+            f"cannot open audit journal {path} without following symlinks: {exc}"
+        ) from exc
+    finally:
+        os.close(parent_fd)
+    try:
+        mode = os.fstat(fd).st_mode
+    except OSError as exc:
+        os.close(fd)
+        raise VerificationError(
+            f"cannot stat audit journal: {path}"
+        ) from exc
+    if not stat.S_ISREG(mode):
+        os.close(fd)
+        raise VerificationError(f"audit journal is not a regular file: {path}")
+    if fcntl is not None and _O_NONBLOCK:
+        try:
+            flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+            fcntl.fcntl(fd, fcntl.F_SETFL, flags & ~_O_NONBLOCK)
+        except OSError as exc:
+            os.close(fd)
+            raise VerificationError(
+                f"cannot clear non-blocking mode: {path}"
+            ) from exc
+    return fd
+
+
+def _read_all_fd(fd: int) -> bytes:
+    """Read every byte from ``fd`` with pread, leaving the offset untouched."""
+    chunks: list[bytes] = []
+    offset = 0
+    while True:
+        chunk = os.pread(fd, 1 << 20, offset)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        offset += len(chunk)
+    return b"".join(chunks)
+
+
 def _ensure_journal_parent(journal: Path, *, create_parent: bool) -> list[Path]:
     """Create the parent if allowed; return the directories that were created."""
     parent = journal.parent
@@ -1325,15 +1475,7 @@ def _read_jsonl_fd(fd: int) -> list[dict]:
     in which a path swap between verification and writing could make the
     chain check inspect a different file (§6.1 append atomicity).
     """
-    chunks: list[bytes] = []
-    offset = 0
-    while True:
-        chunk = os.pread(fd, 1 << 20, offset)
-        if not chunk:
-            break
-        chunks.append(chunk)
-        offset += len(chunk)
-    return _parse_jsonl_bytes(b"".join(chunks))
+    return _parse_jsonl_bytes(_read_all_fd(fd))
 
 
 def _split_complete_and_fragment(data: bytes) -> tuple[list[dict], bytes | None]:
@@ -1370,15 +1512,27 @@ def _split_complete_and_fragment(data: bytes) -> tuple[list[dict], bytes | None]
 
 
 def read_journal_prefix(journal: Path) -> tuple[list[dict], bytes | None]:
-    """Return the complete-event prefix and any trailing torn fragment."""
+    """Return the complete-event prefix and any trailing torn fragment.
+
+    The journal is opened through :func:`_open_journal_fd`, so the bytes
+    parsed here are the bytes of the journal at ``journal`` — a symlinked
+    parent or ancestor cannot substitute a different file between the
+    pre-checks above and the read (A14). The open is attempted even when
+    the path does not resolve, so a symlinked ancestor is refused rather
+    than misreported as a missing journal; only a genuinely missing file
+    (through a real path) returns the empty prefix.
+    """
     journal = Path(journal)
     if journal.is_symlink():
         raise VerificationError("audit journal must be a regular non-symlink file")
-    if not journal.exists():
+    try:
+        fd = _open_journal_fd(journal)
+    except FileNotFoundError:
         return [], None
-    if not journal.is_file():
-        raise VerificationError("audit journal must be a regular non-symlink file")
-    return _split_complete_and_fragment(journal.read_bytes())
+    try:
+        return _split_complete_and_fragment(_read_all_fd(fd))
+    finally:
+        os.close(fd)
 
 
 def verify_audit_prefix(journal: Path) -> dict:
@@ -1512,17 +1666,27 @@ def _append_audit_event(
         )
 
     # Open with create + append so we can lock the same FD used for writing.
-    # O_NOFOLLOW makes the open itself fail on a trailing symlink instead of
-    # following it, closing the check-then-open race on the is_symlink()
-    # pre-check above for an attacker racing a parent-directory swap.
+    # The journal is opened relative to the parent descriptor from the
+    # component-wise traversal in _open_parent_dir_fd(): O_NOFOLLOW on
+    # this open guards only the final component, so the traversal — not
+    # this flag — is what refuses a symlinked parent or ancestor (A13).
+    # The is_symlink() pre-check above is a fast failure only; the
+    # traversal is the enforcement.
+    try:
+        parent_fd, journal_name = _open_parent_dir_fd(journal)
+    except FileNotFoundError as exc:
+        raise VerificationError(
+            "audit journal directory must already exist"
+        ) from exc
     common_flags = os.O_RDWR | os.O_APPEND | _O_NOFOLLOW
     created = False
     try:
         if must_create:
             fd = os.open(
-                os.fspath(journal),
+                journal_name,
                 common_flags | os.O_CREAT | os.O_EXCL,
                 0o644,
+                dir_fd=parent_fd,
             )
             created = True
         elif journal_identity is not None:
@@ -1530,20 +1694,23 @@ def _append_audit_event(
             # path vanished between the identity check and the open, creating
             # a fresh empty journal would discard the pinned chain (and leave
             # the replacement behind after the identity check below refuses).
-            fd = os.open(os.fspath(journal), common_flags)
+            fd = os.open(journal_name, common_flags, dir_fd=parent_fd)
         else:
             try:
                 fd = os.open(
-                    os.fspath(journal),
+                    journal_name,
                     common_flags | os.O_CREAT | os.O_EXCL,
                     0o644,
+                    dir_fd=parent_fd,
                 )
                 created = True
             except FileExistsError:
                 fd = os.open(
-                    os.fspath(journal), common_flags | os.O_CREAT, 0o644
+                    journal_name, common_flags | os.O_CREAT, 0o644,
+                    dir_fd=parent_fd,
                 )
     except OSError as exc:
+        os.close(parent_fd)
         raise VerificationError(
             "audit journal must be a regular non-symlink file"
         ) from exc
@@ -1616,8 +1783,15 @@ def _append_audit_event(
         os.fsync(fd)
         if created:
             # The directory entry naming a newly created journal is not
-            # durable until the directory itself is fsynced (§6.1).
-            _fsync_directory(journal.parent)
+            # durable until the directory itself is fsynced (§6.1). fsync
+            # the parent descriptor from the traversal, not the path: the
+            # path may have been swapped since the open.
+            try:
+                os.fsync(parent_fd)
+            except OSError as exc:
+                raise VerificationError(
+                    f"cannot fsync directory {journal.parent}: {exc}"
+                ) from exc
             for directory in created_directories:
                 _fsync_directory(directory.parent)
         return event
@@ -1628,6 +1802,7 @@ def _append_audit_event(
             except OSError:
                 pass
         os.close(fd)
+        os.close(parent_fd)
 
 
 def _fd_ends_with_newline(fd: int, size: int) -> bool:
@@ -1639,11 +1814,14 @@ def _fd_ends_with_newline(fd: int, size: int) -> bool:
 def verify_audit_journal(journal: Path) -> int:
     if journal.is_symlink():
         raise VerificationError("audit journal must be a regular non-symlink file")
-    if not journal.exists():
+    try:
+        return _verify_audit_events(_read_jsonl(journal))
+    except FileNotFoundError:
+        # A genuinely missing journal (through a real path) verifies as
+        # empty, as before. A symlinked parent or ancestor is refused by
+        # the traversal open in _read_jsonl instead of being misreported
+        # as missing (A14).
         return 0
-    if not journal.is_file():
-        raise VerificationError("audit journal must be a regular non-symlink file")
-    return _verify_audit_events(_read_jsonl(journal))
 
 
 def verify_audit_journal_report(journal: Path) -> dict:
@@ -2256,7 +2434,19 @@ def _no_duplicate_object(pairs: list[tuple[str, Any]]) -> dict:
 
 
 def _read_jsonl(path: Path) -> list[dict]:
-    return _parse_jsonl_bytes(Path(path).read_bytes())
+    """Read and parse a journal through its descriptor, never the path.
+
+    Opens via :func:`_open_journal_fd` (component-wise ``O_NOFOLLOW``
+    traversal + fstat regular-file check), so a symlinked parent or
+    ancestor cannot substitute a different file between the caller's
+    pre-checks and the read (A14). ``FileNotFoundError`` propagates for a
+    missing journal, as ``Path.read_bytes()`` did before.
+    """
+    fd = _open_journal_fd(path)
+    try:
+        return _read_jsonl_fd(fd)
+    finally:
+        os.close(fd)
 
 
 #: Filesystems on which the kernel enforces the ownership and mode bits the

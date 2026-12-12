@@ -34,6 +34,19 @@ fixed but no test proves it. *open* = not fixed.
 | **N5** | The inline deliberation left in `sealrun/cli.py` (the "should we require the public key?" commentary) is gone; the code states the rule. |
 | **N6** | `docs/using-sealrun.md` and `docs/phase2-implementation.md` now show `audit-manifest-accepted` with `--public-key`, matching the CLI. The end-user guide previously failed at the first anchor. |
 
+## Batch 1 triage — A13/A14 (branch `fix/a13-journal-parent-symlink`)
+
+Re-verified Dec 12, 2026 against `main` @ `09798a5`. Both findings were
+still open in the form described below; the Oct 21 PoCs reproduce on
+current main (repro scripts in the PR description).
+
+| Item | Fix | Test |
+|---|---|---|
+| **A13** | The journal is now opened through a component-wise `O_NOFOLLOW` traversal (`_open_parent_dir_fd` in `sealrun/core.py`): every path component from `/` down is opened with `O_DIRECTORY \| O_NOFOLLOW` and the journal itself with `openat` on the parent descriptor, so a symlinked parent *or* ancestor is refused instead of redirecting the append. `pin_journal_identity` pins through the same traversal. The false comment (that `O_NOFOLLOW` closes a parent-directory swap) is corrected at the append site and at the module constant. | `tests/test_finding_a13_a14.py::test_append_refuses_symlinked_parent_directory`, `::test_append_refuses_symlinked_ancestor_directory`, `::test_append_refuses_symlinked_parent_with_existing_attacker_journal`, `::test_pin_journal_identity_refuses_symlinked_ancestor` |
+| **A14** | Partly fixed before this PR: the append path already read prior events from the locked fd (`_read_jsonl_fd`), proven by `test_prior_events_are_read_from_the_locked_fd_not_the_path`. The residual was real: `verify_audit_journal` and `read_journal_prefix` still re-read **by path** after only an `is_symlink()` pre-check, and followed a symlinked parent to an attacker's journal. Both now open through `_open_journal_fd` (traversal + fstat regular-file check) and read from the descriptor; a symlinked parent/ancestor is refused rather than misreported as a missing journal. | `tests/test_finding_a13_a14.py::test_verify_audit_journal_refuses_symlinked_parent`, `::test_verify_audit_journal_refuses_symlinked_ancestor`, `::test_read_journal_prefix_refuses_symlinked_parent`, `::test_read_journal_prefix_refuses_symlinked_ancestor` |
+
+Notes: the same parent-symlink shape exists in `sealrun/checkpoint_cache.py::append_checkpoint_cache` (same false comment) — not the journal, so out of scope here; flagged as a follow-up. The detached channel-list side files (`write_detached_channel_list` / `load_channel_list`) open by path through the journal parent but are gated by the §5.7 ownership predicate and, when a pinned identity is passed, by the parent-inode re-check; with `pin_journal_identity` now traversal-pinned, a pre-existing symlinked ancestor can no longer be pinned silently. No change made there in this PR.
+
 ## Round 3 — A1 residual + A9 (branch `a1-predecessor-verification`)
 
 | Item | Fix | Test |
@@ -54,8 +67,9 @@ fixed but no test proves it. *open* = not fixed.
 
 ## Still open (from the 2026-10-21 independent review)
 
-A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22,
+A11, A12, A15, A16, A17, A18, A19, A20, A21, A22,
 A23, A24, A25, A27, A28, A29, A30, A34,
 A35, A36, A37, A38.
 (A8 accepted with a written rationale and A9 fixed in round 3 — see
-the round-3 table above.)
+the round-3 table above. A13/A14 fixed in batch-1 triage — see the
+A13/A14 table above.)

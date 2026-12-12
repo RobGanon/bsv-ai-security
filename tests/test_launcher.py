@@ -290,9 +290,11 @@ def test_launch_passes_open_fds_not_paths(tmp_path, monkeypatch):
 def test_launch_without_seal_reflects_in_place_mutation(tmp_path, monkeypatch):
     """Document the residual caveat: an fd pins the inode, not its bytes.
 
-    Without ``--seal`` a writer with access to the verified inode can
-    still change what the child reads. This test asserts the caveat so it
-    cannot regress silently into a false sense of immutability.
+    With the explicit ``--no-seal`` opt-out (``seal=False``) a writer with
+    access to the verified inode can still change what the child reads.
+    This test asserts the caveat so it cannot regress silently into a
+    false sense of immutability. The default is sealed: see
+    ``tests/test_a16_seal_by_default.py``.
     """
     root = setup_artifacts(tmp_path)
     private, envelope = make_signed(root, paths=("model.bin",))
@@ -304,7 +306,7 @@ def test_launch_without_seal_reflects_in_place_mutation(tmp_path, monkeypatch):
 
     spy = _RunSpy(mutate_then_read)
     install_spy(monkeypatch, spy)
-    launch(root, envelope, private.pubkey_compressed(), ["true"])
+    launch(root, envelope, private.pubkey_compressed(), ["true"], seal=False)
     assert spy.reads == [b"HACKED!!"]
 
 
@@ -679,7 +681,7 @@ def test_launch_receipt_prints_once_on_v1_success(tmp_path, capsys):
     assert f"Fingerprint: {manifest_hash(envelope)[:12]}..." in out
     assert "  Run:" not in out  # v1 has no run id
     assert "Binding: record-only (v1)" in out
-    assert "Sealed: no" in out
+    assert "Sealed: yes" in out  # sealing is the default (A16)
     assert "Exit status: 0" in out
     assert re.search(r"Duration: \d+\.\d\ds", out)
     assert "Journal: none -- v1 writes no journal record" in out

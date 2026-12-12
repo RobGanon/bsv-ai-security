@@ -152,6 +152,21 @@ still in progress.
   fixed with an explicit check + regression test. He also flagged
   float-based satoshi parsing; replaced with exact Decimal parsing
   in all three spots (anchor verification ×2, broadcaster ×1).
+- Oct 21, 2026 independent review, findings A13/A14 (journal
+  parent-symlink redirect; journal re-read by path): re-verified
+  Dec 12, 2026 against `main` @ `09798a5` — both reproduced on current
+  main. A13 confirmed (append landed in an attacker directory through
+  a symlinked parent *and* through a symlinked ancestor). A14
+  confirmed in part: the append path already read prior events from
+  the locked fd, but `verify_audit_journal` / `read_journal_prefix`
+  still read by path and returned an attacker's journal. Fixed in
+  batch-1 triage (component-wise `O_NOFOLLOW` traversal for every
+  journal open; descriptor reads for every journal read path,
+  including the proof-bundle pack step; false comment corrected) —
+  see `STATUS.md`, "Batch 1 triage — A13/A14". Behaviour change
+  (intended posture, noted for the release notes): a legitimate
+  journal under a symlinked ancestor (e.g. a symlinked home
+  directory) is now refused instead of followed.
 
 ## Known limitations (please don't re-report these as findings)
 

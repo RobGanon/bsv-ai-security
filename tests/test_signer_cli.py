@@ -618,6 +618,157 @@ def test_corrupt_totp_state_fails_closed(env):
                   output_fn=lambda s: None, time_fn=lambda: FIXED_TIME)
 
 
+# --- TOTP single-use state authentication (N1) ---------------------------
+#
+# PR #56's A4 fix persisted the consumed step in totp-state.json with no
+# authentication, so a write-only attacker (no read of the key or the
+# config, no TOTP secret) could rewrite the file with a lower step and
+# re-enable a consumed code. The state now carries an HMAC-SHA256 over
+# the step, keyed by a key derived from the TOTP secret; a forged file
+# is refused instead of trusted.
+
+
+def _expected_totp_state_mac(secret_b32, step):
+    """The state-file MAC as specified: HMAC-SHA256 over the decimal
+    step, keyed by HMAC-SHA256(secret, b"sealrun/totp-state-mac/v1").
+    Kept in the test (not imported from the implementation) so the
+    tests stay black-box: they check the file format, not the helper.
+    """
+    secret = base64.b32decode(secret_b32, casefold=True)
+    key = hmac.new(secret, b"sealrun/totp-state-mac/v1", hashlib.sha256).digest()
+    return hmac.new(key, str(step).encode("ascii"), hashlib.sha256).hexdigest()
+
+
+def _sign_once(env, *, totp_time=FIXED_TIME):
+    """One successful ceremony; returns the unsigned tx used."""
+    tx = _unsigned_tx(env)
+    input_fn, getpass_fn = _auth_fns(env, totp_time=totp_time)
+    sign_flow(env["config_path"], tx.serialize().hex(),
+              expected_payload_hex=env["payload"].hex(),
+              input_fn=input_fn, getpass_fn=getpass_fn,
+              output_fn=lambda s: None, time_fn=lambda: totp_time)
+    return tx
+
+
+def _replay(env, tx, *, totp_time=FIXED_TIME):
+    """Present the same code again; returns the signed hex or raises."""
+    input_fn, getpass_fn = _auth_fns(env, totp_time=totp_time)
+    return sign_flow(env["config_path"], tx.serialize().hex(),
+                     expected_payload_hex=env["payload"].hex(),
+                     input_fn=input_fn, getpass_fn=getpass_fn,
+                     output_fn=lambda s: None, time_fn=lambda: totp_time)
+
+
+def test_forged_totp_state_file_is_refused(env):
+    """N1 regression: rewriting totp-state.json with a lower step —
+    the write-only attack, no secret needed — must not re-enable a
+    consumed code.
+
+    On the unfixed code the replay succeeds: the signer trusts
+    whatever step the file says.
+    """
+    tx = _sign_once(env)
+
+    state_path = env["dir"] / "totp-state.json"
+    state_path.write_text(
+        json.dumps({"last_used_step": -1}), encoding="utf-8"
+    )
+    os.chmod(state_path, 0o600)
+
+    with pytest.raises(SignerError, match="no authentication tag"):
+        _replay(env, tx)
+
+
+def test_totp_state_file_carries_a_valid_mac(env):
+    """N1: the state file the signer writes carries an HMAC over the
+    step, verifiable with the TOTP secret — and nothing else in the
+    file changes what the signer accepts.
+
+    On the unfixed code there is no ``mac`` field at all.
+    """
+    tx = _sign_once(env)
+    state_path = env["dir"] / "totp-state.json"
+    state = json.loads(state_path.read_text())
+    step = FIXED_TIME // 30
+    assert state["last_used_step"] == step
+    mac = state["mac"]
+    assert isinstance(mac, str) and len(mac) == 64
+    assert all(c in "0123456789abcdef" for c in mac)
+    assert mac == _expected_totp_state_mac(env["config"]["totp"]["secret"], step)
+    # The state file still holds no secret material.
+    assert "secret" not in state_path.read_text()
+
+
+def test_totp_state_step_tampered_under_a_stale_mac_is_refused(env):
+    """N1: lowering the step while keeping the original MAC must be
+    refused — the MAC binds the step, so a copied tag does not
+    authenticate a different value.
+
+    On the unfixed code the replay succeeds: the MAC is ignored.
+    """
+    tx = _sign_once(env)
+    state_path = env["dir"] / "totp-state.json"
+    state = json.loads(state_path.read_text())
+    state["last_used_step"] = -1  # keep the MAC computed for step 1
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    os.chmod(state_path, 0o600)
+
+    with pytest.raises(SignerError, match="failed authentication"):
+        _replay(env, tx)
+
+
+def test_totp_state_mac_from_another_secret_is_refused(env):
+    """N1: a MAC computed under a different TOTP secret must not
+    authenticate this signer's state — the MAC is bound to this
+    signer's secret, not just to the step value.
+
+    On the unfixed code the replay succeeds: no MAC is checked.
+    """
+    tx = _sign_once(env)
+    other_secret = base64.b32encode(b"AAAAAAAAAAAAAAAAAAAA").decode("ascii")
+    state_path = env["dir"] / "totp-state.json"
+    state_path.write_text(
+        json.dumps({
+            "last_used_step": -1,
+            "mac": _expected_totp_state_mac(other_secret, -1),
+        }),
+        encoding="utf-8",
+    )
+    os.chmod(state_path, 0o600)
+
+    with pytest.raises(SignerError, match="failed authentication"):
+        _replay(env, tx)
+
+
+def test_pre_fix_totp_state_file_without_mac_fails_closed(env):
+    """N1 migration: a state file written by the pre-fix signer —
+    ``{"last_used_step": N}`` with no MAC — is refused, not silently
+    migrated. Trusting its step would let a file forged before the
+    upgrade through. The operator re-establishes state by deleting
+    the file and signing again with a fresh code.
+
+    On the unfixed code the fresh code signs: the legacy file is
+    trusted as-is.
+    """
+    tx = _sign_once(env)
+    state_path = env["dir"] / "totp-state.json"
+    state_path.write_text(
+        json.dumps({"last_used_step": FIXED_TIME // 30}), encoding="utf-8"
+    )
+    os.chmod(state_path, 0o600)
+
+    # A fresh code from a later step: valid, and strictly newer than
+    # the stored step, so it would sign if the legacy file were
+    # trusted.
+    later_time = FIXED_TIME + 60
+    input_fn, getpass_fn = _auth_fns(env, totp_time=later_time)
+    with pytest.raises(SignerError, match="no authentication tag"):
+        sign_flow(env["config_path"], tx.serialize().hex(),
+                  expected_payload_hex=env["payload"].hex(),
+                  input_fn=input_fn, getpass_fn=getpass_fn,
+                  output_fn=lambda s: None, time_fn=lambda: later_time)
+
+
 def test_fresh_signer_with_no_state_file_can_still_sign(env):
     """A signer that has never signed has no state file: the first
     ceremony must work (the state is created, not required)."""

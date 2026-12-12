@@ -11,7 +11,16 @@ approval to the exact hash of the unsigned transaction, and signs.
 Authentication is single-use: the TOTP time-step of an accepted code
 is persisted (in ``totp-state.json`` next to the config) and the same
 code is refused afterwards, so an observed code authorizes exactly one
-signature. The check-and-consume sequence is guarded by an exclusive
+signature. The persisted step is authenticated (N1): the state file
+carries an HMAC-SHA256 over the step, keyed by a key derived from the
+TOTP secret, so a write-only attacker who can rewrite the file but
+cannot read the config cannot forge a lower step and re-enable a
+consumed code. A state file with a missing or bad MAC fails closed.
+Deleting the file still resets the counter — that residual is
+documented in ``docs/signer-cli.md`` (it needs only write access to
+the signer directory, which is already the trust boundary for that
+directory).
+The check-and-consume sequence is guarded by an exclusive
 lock, so concurrent ceremonies cannot both consume the same code.
 
 Failed authentication is rate-limited (A26): consecutive failures are
@@ -506,6 +515,10 @@ def _append_log(config: dict[str, Any], config_dir: Path, entry: dict[str, Any])
 # matched step is not strictly newer. The state lives in a small file
 # next to the config, written atomically and guarded by an exclusive
 # lock so two concurrent ceremonies cannot both consume the same step.
+# The file is authenticated (N1): it carries an HMAC-SHA256 over the
+# step, keyed by a key derived from the TOTP secret, so a write-only
+# attacker cannot forge a lower step. Deleting the file still resets
+# the counter (documented residual, see docs/signer-cli.md).
 
 
 def _totp_state_path(config_dir: Path) -> Path:
@@ -550,13 +563,58 @@ def _totp_state_lock(config_dir: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def _read_last_used_step(config_dir: Path) -> int:
+def _totp_state_mac_key(secret_b32: str) -> bytes:
+    """Derive the TOTP-state MAC key from the TOTP secret (N1).
+
+    The key is HMAC-SHA256 over a fixed domain label, keyed by the
+    decoded TOTP secret — never the raw secret itself, so the state
+    MAC is domain-separated from the HOTP/TOTP codes (which use the
+    raw secret with HMAC-SHA1 over an 8-byte counter). A forger who
+    cannot read the config (which holds the secret) cannot derive
+    this key and therefore cannot produce a valid MAC for any step.
+    """
+    try:
+        secret = base64.b32decode(secret_b32, casefold=True)
+    except (binascii.Error, ValueError) as exc:
+        raise SignerError("TOTP secret is not valid base32") from exc
+    return hmac.new(
+        secret, b"sealrun/totp-state-mac/v1", hashlib.sha256
+    ).digest()
+
+
+def _totp_state_mac(secret_b32: str, step: int) -> str:
+    """HMAC-SHA256 (hex) over the consumed step, for ``totp-state.json``.
+
+    The message is the decimal step only; the key already carries the
+    domain label (see :func:`_totp_state_mac_key`). Compared with
+    :func:`hmac.compare_digest` on read.
+    """
+    key = _totp_state_mac_key(secret_b32)
+    return hmac.new(
+        key, str(step).encode("ascii"), hashlib.sha256
+    ).hexdigest()
+
+
+def _read_last_used_step(config_dir: Path, secret_b32: str) -> int:
     """Return the last consumed TOTP time-step, or ``NO_TOTP_STEP_USED``.
 
     A missing state file means no code has been consumed yet. A
     malformed or unreadable state file is a fail-closed condition:
     it could mean a consumed code would be accepted again, so the
     signer refuses rather than guessing.
+
+    The state is authenticated (N1): the file must carry a ``mac``
+    field holding the HMAC-SHA256 of the stored step under a key
+    derived from the TOTP secret. A file with a missing or bad MAC
+    is refused — a missing MAC means the file was written by a
+    signer from before state authentication (or was tampered with);
+    a bad MAC means the step was forged. Neither is silently
+    trusted: the signer never re-authenticates an unauthenticated
+    step on the operator's behalf, because a pre-forged file would
+    then pass. The operator re-establishes state by deleting
+    ``totp-state.json`` and signing again with a fresh code — a
+    deliberate, visible act, not a silent reset (see the deletion
+    residual in ``docs/signer-cli.md``).
     """
     state_path = _totp_state_path(config_dir)
     # lexists, not exists: a *broken symlink* must not read as
@@ -591,11 +649,45 @@ def _read_last_used_step(config_dir: Path) -> int:
             "TOTP single-use state is malformed; refusing to sign because a "
             "previously used code might be accepted again"
         )
+    mac = state.get("mac")
+    if mac is None:
+        # Pre-fix state file (written before N1 authenticated the
+        # state) or a stripped one: fail closed, do not migrate.
+        # Silently trusting the stored step would let a pre-forged
+        # file through; the operator re-establishes state explicitly.
+        raise SignerError(
+            "TOTP single-use state has no authentication tag: it was "
+            "written by a signer from before state authentication, or "
+            "the tag was stripped; refusing to sign because a "
+            "previously used code might be accepted again. Delete "
+            "totp-state.json (next to the config) and sign again with "
+            "a fresh code to re-establish the state — only do this "
+            "when no code is currently in flight, since deleting the "
+            "file resets single-use protection"
+        )
+    if not isinstance(mac, str):
+        raise SignerError(
+            "TOTP single-use state is malformed; refusing to sign because a "
+            "previously used code might be accepted again"
+        )
+    expected_mac = _totp_state_mac(secret_b32, last)
+    if not hmac.compare_digest(mac, expected_mac):
+        raise SignerError(
+            "TOTP single-use state failed authentication (bad MAC); "
+            "refusing to sign because a previously used code might be "
+            "accepted again. The file may have been forged — do not "
+            "delete it to work around this without investigating why "
+            "its contents changed"
+        )
     return last
 
 
-def _write_last_used_step(config_dir: Path, step: int) -> None:
+def _write_last_used_step(config_dir: Path, step: int, secret_b32: str) -> None:
     """Persist the consumed TOTP time-step atomically.
+
+    The file holds the step plus its MAC (HMAC-SHA256 over the step
+    under a key derived from the TOTP secret, N1), so a later read
+    can tell a signer-written step from a forged one.
 
     Written to a temporary file in the same directory, fsynced, then
     renamed into place: a crash can leave the old state or the new
@@ -603,7 +695,10 @@ def _write_last_used_step(config_dir: Path, step: int) -> None:
     reader never sees a truncated file.
     """
     state_path = _totp_state_path(config_dir)
-    payload = json.dumps({"last_used_step": step}, indent=2, sort_keys=True) + "\n"
+    payload = json.dumps(
+        {"last_used_step": step, "mac": _totp_state_mac(secret_b32, step)},
+        indent=2, sort_keys=True,
+    ) + "\n"
     tmp_path = state_path.with_name(f".{TOTP_STATE_FILENAME}.tmp")
     # O_EXCL: never write through a pre-created file (it could be
     # someone else's inode). A stale temp file left behind by a
@@ -1126,7 +1221,7 @@ def _authenticate(config: dict[str, Any], *, input_fn: Callable[[str], str],
         if matched_step is None:
             failed = True
         else:
-            last_used = _read_last_used_step(config_dir)
+            last_used = _read_last_used_step(config_dir, totp["secret"])
             if matched_step <= last_used:
                 # A code from this step (or an earlier one) was already
                 # used. Refuse: one code authorizes exactly one signature.
@@ -1143,7 +1238,7 @@ def _authenticate(config: dict[str, Any], *, input_fn: Callable[[str], str],
                 failed = True
             else:
                 # Burn the step before anything is signed.
-                _write_last_used_step(config_dir, matched_step)
+                _write_last_used_step(config_dir, matched_step, totp["secret"])
                 failed = False
     if failed:
         return _fail_auth(config_dir, sleep_fn)

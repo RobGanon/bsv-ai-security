@@ -26,6 +26,7 @@ fixed but no test proves it. *open* = not fixed.
 | **N2** | The launcher carries `PATH` into the child, so a command found only on `PATH` still launches by name; the `launch()` docstring now describes this | `::test_n2_launch_finds_a_command_by_name_via_path`, `::test_n2_child_environment_carries_path_only` |
 | **N3** | A non-ASCII-digit TOTP code fails closed instead of raising `TypeError` out of the CLI | `::test_n3_non_ascii_totp_code_fails_closed_without_raising`, `::test_n3_non_ascii_totp_code_does_not_escape_as_an_exception` |
 | **N4** | The BUMP varint reader rejects non-canonical CompactSize, consistent with the transaction and envelope readers | `::test_n4_bump_rejects_noncanonical_varint` (3 cases), `::test_n4_beef_envelope_with_a_noncanonical_bump_is_rejected` |
+| **A11** | Key material can no longer be written into an attacker-pre-created file: `generate_keypair` creates with `O_EXCL` (non-force) or a fresh 0600 temp file + rename (force), and signer config rewrites go through a fresh 0600 temp file + rename; modes are set with `fchmod()` before writing. The suggested parent-dir writability refusal was deliberately NOT implemented: `keygen` defaults to a `keys/` dir created with umask-dependent mode (0775 under umask 0002), so a refusal would break the default flow — and planting is harmless once writes are atomic | `tests/test_core.py::test_generate_keypair_force_replaces_precreated_hardlink_without_writing_through[private]`, `[public]`, `::test_generate_keypair_never_writes_into_planted_file`, `tests/test_signer_cli.py::test_set_expectation_replaces_config_without_writing_through_hardlink` |
 
 ## Fixed without a test (documentation only — no behaviour to regress)
 
@@ -63,6 +64,10 @@ fixed but no test proves it. *open* = not fixed.
   `manifest_accepted` in `audit-append`, directing users to
   `audit-manifest-accepted`. A chain-preserving repair path for
   already-poisoned journals is still not implemented.
+- **A11 residual:** a group/world-writable parent directory still
+  permits DoS and post-write substitution of the fresh key/config;
+  atomic writes fix planting only. Follow-up idea: create a new
+  `keys/` dir with mode 0700.
 
 ## Still open (from the 2026-10-21 independent review)
 

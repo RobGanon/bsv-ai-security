@@ -207,6 +207,12 @@ def _single_anchor_file(tmp_path):
 
 
 def test_a15_cli_spv_failure_prints_verified_false(tmp_path, capsys, monkeypatch):
+    # The old substring assertion ('"verified": false' in out) passed
+    # vacuously on unfixed code: it also matches the nested per-anchor
+    # '"chain_inclusion": {"verified": false}' while the top-level
+    # aggregate was still True. Parse the stdout JSON and assert the
+    # TOP-LEVEL value instead. The CLI prints the JSON document first
+    # and banner lines after it, so decode the leading document only.
     cli_module = _fake_woc(monkeypatch, unconfirmed={TX1})
     anchor1 = _single_anchor_file(tmp_path)
     rc = cli_module.main([
@@ -215,8 +221,9 @@ def test_a15_cli_spv_failure_prints_verified_false(tmp_path, capsys, monkeypatch
     ])
     out = capsys.readouterr().out
     assert rc == 1  # exit code was already fail-closed
-    assert '"verified": false' in out
-    assert '"chain_inclusion_verified": false' in out
+    doc, _ = json.JSONDecoder().raw_decode(out)
+    assert doc["verified"] is False
+    assert doc["chain_inclusion_verified"] is False
 
 
 def test_a15_cli_spv_success_prints_verified_true(tmp_path, capsys, monkeypatch):
@@ -228,4 +235,6 @@ def test_a15_cli_spv_success_prints_verified_true(tmp_path, capsys, monkeypatch)
     ])
     out = capsys.readouterr().out
     assert rc == 0
-    assert '"verified": true' in out
+    doc, _ = json.JSONDecoder().raw_decode(out)
+    assert doc["verified"] is True
+    assert doc["chain_inclusion_verified"] is True

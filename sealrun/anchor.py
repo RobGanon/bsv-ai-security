@@ -604,6 +604,16 @@ def verify_journal_against_anchor_chain(
     therefore means every check actually applied passed; it does not
     by itself claim on-chain inclusion.
 
+    The nested ``chain["verified"]`` is anchor-chain continuity ONLY,
+    and the apply_* helpers deliberately do NOT fold their outcomes
+    into it: ``evaluate_anchor_acceptance`` reads it as the
+    ``journal_chain`` predicate, so folding a failed SPV / BUMP /
+    BEEF / signature / binding / header-chain check into it would
+    misreport that failure as "anchor chain continuity is not
+    verified". The aggregate of the checks actually applied lives at
+    top-level ``verified`` only; a consumer that wants the aggregate
+    must read the top level, never ``chain["verified"]``.
+
     Freshness is never provided. The result therefore always reports
     ``freshness: "unavailable"`` and ``freshness_available: False``; an
     empty anchor list is not "current", it is a withheld freshness claim.

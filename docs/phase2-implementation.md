@@ -242,7 +242,8 @@ window.
 ### Anchor record store
 
 Emitted anchors persist in the `--anchor-record` JSON file (payload +
-txid slot + status), written atomically, so a later run resumes from
+txid slot + status), written atomically and durably (temp file →
+fsync → rename → directory fsync), so a later run resumes from
 the last anchor instead of re-anchoring the same range:
 
 - `pending` — payload prepared, not broadcast (the default state).

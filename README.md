@@ -80,7 +80,8 @@ prints a receipt showing what ran and what was checked.
 ![The launch receipt for the first verified launch](docs/images/launch-receipt-full.png)
 
 SealRun proves what your AI actually ran — not whether it behaved well,
-and not whether its outputs were true. Try it, then try breaking it:
+and not whether its outputs were true. It proves what launched and what
+it did in text — not what it thought in vectors. Try it, then try breaking it:
 
 1. Easiest way: download the installer, read it, then run it:
    `curl -O https://raw.githubusercontent.com/RobGanon/bsv-ai-security/main/install.sh`

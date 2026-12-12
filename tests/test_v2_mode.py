@@ -327,7 +327,7 @@ def test_v2_mode_writes_launch_and_finish(tmp_path, monkeypatch):
     assert recorded["launch_mode"] == "v2"
     assert recorded["manifest_hash"] == manifest_hash(envelope)
     assert recorded["artifact_count"] == 2
-    assert recorded["seal"] is False
+    assert recorded["seal"] is True  # sealing is the default (A16)
     assert recorded["uid"] == 12345
     assert recorded["gid"] == 12345
     assert recorded["executable"] == "python3"

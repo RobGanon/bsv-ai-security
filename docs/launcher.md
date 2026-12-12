@@ -101,22 +101,24 @@ The child reads the descriptor, not the path — e.g. `open(os.environ
 already open, it also works when the artifact tree is not readable by the
 child's user.
 
-## Freezing bytes with `--seal`
+## Freezing bytes (sealing is the default)
 
-An open descriptor pins the *inode*, not its contents. Without `--seal`,
-a writer with access to the verified inode can still mutate the file
-after it was hashed, and the child would read the new bytes.
+An open descriptor pins the *inode*, not its contents. With
+`--no-seal`, a writer with access to the verified inode can still mutate
+the file after it was hashed, and the child would read the new bytes.
 
-`--seal` prevents that residual window: each verified artifact is copied
-into a sealed `memfd` (`F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW |
+By default SealRun seals: each verified artifact is copied into a
+sealed `memfd` (`F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW |
 F_SEAL_SEAL`) before exec. The child reads a frozen snapshot that rejects
 `write`, `ftruncate`, and further sealing, regardless of what happens to
-the original file. Sealing copies every artifact into RAM, so it is
-opt-in; for large models the copy cost is real.
+the original file. Sealing copies every artifact into RAM, so for large
+models the copy cost is real — pass `--no-seal` only if you accept the
+in-place-mutation risk. An unsealed launch prints a warning to stderr
+at launch time, and the launch record and receipt show `Sealed: no`.
 
-`--seal` needs Linux (and a kernel with `memfd_create` sealing). Without
+Sealing needs Linux (and a kernel with `memfd_create` sealing). Without
 it the launcher refuses to launch when sealing is requested, rather than
-falling back to passing the verified descriptor directly. Without --seal,
+falling back to passing the verified descriptor directly. With --no-seal,
 the launcher passes the verified descriptor directly, which is still
 immune to path swaps but not to in-place mutation.
 
@@ -313,8 +315,9 @@ Stated plainly, because a launcher that overclaims is worse than none:
   a swap of a *directory* component between the manifest's per-component
   walk and the open is not closed here. Closing it fully needs opening
   each component with `O_NOFOLLOW`.
-- **Without `--seal`, in-place mutation wins.** Descriptors pin the
-  inode, not the bytes; `--seal` is the fix.
+- **With `--no-seal`, in-place mutation wins.** Descriptors pin the
+  inode, not the bytes; sealing (the default) is the fix. An unsealed
+  launch prints a warning to stderr at launch time.
 - **The child's own behaviour is not constrained.** A model that reads a
   different, unverified file by its own path is outside the launcher's
   reach. The launcher guarantees what *it* hands over is verified, not

@@ -24,7 +24,10 @@ sealrun launch --root <root> --manifest <manifest> --public-key <pubkey> \
   so the child reads a frozen snapshot. Without it, an open descriptor
   pins the *inode*, not its contents: a writer with access to the
   verified inode could still mutate the file after it was hashed.
-  Sealing copies every artifact into RAM, so it is opt-in.
+  Sealing copies every artifact into RAM, and it is the default — the
+  flag is listed here explicitly so the profile pins it even if the
+  default ever changes. `--no-seal` opts out, with a warning at launch
+  time.
 - `--executable-binding verified` — the executable is a manifest artifact
   run through its verified descriptor with Linux
   `execveat(AT_EMPTY_PATH)`, and the launch record names that artifact on
@@ -45,7 +48,7 @@ sealrun launch --root <root> --manifest <manifest> --public-key <pubkey> \
 
 - v2 needs a seeded journal and a checkpoint cache. Bootstrap refuses
   unseeded journals, so seed first.
-- `--seal` needs Linux with `memfd_create` sealing, and `vm.memfd_noexec`
+- Sealing needs Linux with `memfd_create` sealing, and `vm.memfd_noexec`
   must be 0.
 - Verified binding is Linux-only and ELF-only. Scripts and interpreters
   stay record-only.

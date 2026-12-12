@@ -343,9 +343,10 @@ the same verification, keeps the verified descriptors open, and hands
 them to the command via `SEALRUN_ARTIFACT_*` environment variables
 pointing at `/proc/self/fd/N`.
 
-- `--seal` copies each artifact into a sealed `memfd` first, so the child
-  reads a frozen snapshot even if a writer mutates the original (costs a
-  copy in RAM; opt-in).
+- Sealing is the default: each artifact is copied into a sealed `memfd`
+  first, so the child reads a frozen snapshot even if a writer mutates
+  the original (costs a copy in RAM). Pass `--no-seal` only if you accept
+  the in-place-mutation risk; an unsealed launch prints a warning.
 - `--uid`/`--gid` drop privilege before exec, so a launcher started as
   root can make the model run unprivileged. If the drop is not permitted
   the command does not run; `--uid` alone uses the target user's primary

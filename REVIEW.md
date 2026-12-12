@@ -23,7 +23,8 @@ The manifest verifier, the journal, and the anchor checks:
 
 - `sealrun/core.py` — manifest verification, TOCTOU-resistant fd handoff
 - `sealrun/launcher.py` — privileged launcher: verify, pin handles across
-  exec, optional sealed-memfd freeze, privilege drop
+  exec, sealed-memfd freeze by default (`--no-seal` opts out),
+  privilege drop
 - `sealrun/publisher.py`, `sealrun/publishing.py` — acceptance + anchor prep
 - `sealrun/anchor.py` — anchor-chain verification (continuity, signatures)
 - `sealrun/bsv.py` — minimal BSV primitives: secp256k1, tx build/sign,

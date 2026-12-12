@@ -281,8 +281,9 @@ sudo rm /srv/sealrun-v2-demo/state/journal.jsonl
 then re-run the launch above. Found live 2026-11-16: a permission-denied
 child seeded the journal, and the retry after deleting it succeeded.
 
-(Adding `--seal` copies the artifacts into sealed memory first, so the child
-reads them from descriptors it cannot re-open after a swap. It is opt-in.)
+(Sealing is the default: the artifacts are copied into sealed memory
+first, so the child reads them from descriptors it cannot re-open after
+a swap. Pass `--no-seal` only if you accept the in-place-mutation risk.)
 
 ## Step 6 — Anchor the journal (dry run first, no money)
 

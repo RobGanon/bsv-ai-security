@@ -120,6 +120,7 @@ from .core import (
     VerificationError,
     _fsync_directory,
     _no_duplicate_object,
+    _open_parent_dir_fd,
     _read_jsonl,
     _verify_audit_events,
 )
@@ -132,6 +133,21 @@ RECORD_STATUSES = ("pending", "broadcast", "superseded")
 # it. It is Unix-only; where unavailable the value is 0 (a no-op flag),
 # matching sealrun.core.
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+
+# Bounds for the publisher read paths (A29/A30). The record store and the
+# manifests directory are attacker-writable in the threat model, so
+# reads of them must be bounded: an unbounded read lets a planted file
+# (or a symlink to an endless device) exhaust memory on the publisher's
+# critical path. The caps are generous against legitimate use — a store
+# record is ~1 KiB, so 16 MiB holds ~16,000 anchors, and a signed
+# manifest envelope is a list of artifact hashes, so 4 MiB per envelope
+# and 16 MiB / 4096 files per directory leave ample headroom — while
+# keeping any single read far below memory exhaustion.
+MAX_ANCHOR_STORE_BYTES = 16 * 1024 * 1024
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_MANIFEST_TOTAL_BYTES = 16 * 1024 * 1024
+MAX_MANIFEST_FILES = 4096
 
 try:
     import fcntl
@@ -169,8 +185,11 @@ class PublisherConfig:
     ``manifests_dir`` is re-read at every checkpoint: a long-running
     publisher must be able to check acceptances that land after startup,
     so the operator drops newly signed manifest envelopes into this
-    directory and the publisher picks them up. ``manifests`` is a fixed
-    snapshot taken at construction; ``manifests_dir`` is the live source.
+    directory and the publisher picks them up. Within one checkpoint the
+    directory is read at most once (A30): the envelopes are cached for
+    the duration of the locked operation, so a re-derivation step never
+    re-reads the directory from disk while the store lock is held.
+    ``manifests`` is a fixed snapshot taken at construction; ``manifests_dir`` is the live source.
     ``lock_timeout_seconds`` bounds how long a publisher waits for the
     record-store lock before failing closed.
     """
@@ -380,6 +399,79 @@ def _validate_record(record: Any) -> dict:
     return dict(record)
 
 
+def _read_bounded_file(path: Path, *, max_bytes: int, what: str) -> bytes:
+    """Read ``path`` as a regular file without following any symlink.
+
+    The parent directory is opened component-wise (``O_NOFOLLOW`` at
+    every component, see :func:`sealrun.core._open_parent_dir_fd`) and
+    the file itself is opened with ``O_NOFOLLOW`` and confirmed by
+    fstat to be a regular file, so neither a symlinked file nor a
+    symlinked parent/ancestor can substitute different bytes (A29/A30:
+    the store read path used to be a plain ``read_text`` while the
+    write path was already hardened). The open is non-blocking so a
+    FIFO swapped in cannot block it; non-blocking mode is cleared once
+    the descriptor is confirmed to be a regular file.
+
+    Reads in bounded chunks and refuses content over ``max_bytes``.
+    The cap is enforced on bytes actually read, not on the fstat size:
+    an endless device such as ``/dev/zero`` reports size 0, so a
+    size check alone would not stop it from growing memory until
+    ``MemoryError``. Any failure raises :class:`PublisherError`
+    (fail closed).
+    """
+    try:
+        parent_fd, name = _open_parent_dir_fd(path)
+    except FileNotFoundError as exc:
+        raise PublisherError(f"cannot read {what}: {path} (missing)") from exc
+    except VerificationError as exc:
+        raise PublisherError(
+            f"cannot open {what} {path} without following symlinks: {exc}"
+        ) from exc
+    try:
+        try:
+            fd = os.open(
+                name,
+                os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK,
+                dir_fd=parent_fd,
+            )
+        except FileNotFoundError as exc:
+            raise PublisherError(
+                f"cannot read {what}: {path} (missing)"
+            ) from exc
+        except OSError as exc:
+            raise PublisherError(
+                f"cannot open {what} {path} without following symlinks: {exc}"
+            ) from exc
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise PublisherError(f"{what} is not a regular file: {path}")
+            if fcntl is not None and _O_NONBLOCK:
+                try:
+                    flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+                    fcntl.fcntl(fd, fcntl.F_SETFL, flags & ~_O_NONBLOCK)
+                except OSError as exc:
+                    raise PublisherError(
+                        f"cannot read {what}: {path}: {exc}"
+                    ) from exc
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(fd, 1 << 16)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise PublisherError(
+                        f"{what} exceeds maximum of {max_bytes} bytes: {path}"
+                    )
+                chunks.append(chunk)
+            return b"".join(chunks)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent_fd)
+
+
 def _locked(method):
     """Serialize a Publisher operation across the record-store flow.
 
@@ -424,6 +516,15 @@ class Publisher:
             )
         self.broadcaster = broadcaster
         self._clock = clock or time.time
+        # Depth of the inter-process store lock held by this thread, and
+        # the per-operation manifests cache (A30). The cache is only
+        # populated while the lock is held and is cleared when the
+        # outermost lock releases, so a later checkpoint re-reads the
+        # live manifests directory while steps inside one checkpoint
+        # share a single read.
+        self._locked_store_depth = 0
+        self._manifests_cache: list[dict] | None = None
+        self._manifests_cache_ready = False
 
     # -- record-store lock ----------------------------------------------
 
@@ -453,19 +554,25 @@ class Publisher:
             holder = _STORE_LOCK_HOLDERS.get(key)
             if holder is not None:
                 holder[0] += 1
+                self._locked_store_depth += 1
                 try:
                     yield
                 finally:
                     holder[0] -= 1
+                    self._locked_store_depth -= 1
                 return
         fd = self._acquire_store_lock()
         with _STORE_LOCK_GUARD:
             _STORE_LOCK_HOLDERS[key] = [1, fd]
+            self._locked_store_depth += 1
+            self._manifests_cache_ready = False
         try:
             yield
         finally:
             with _STORE_LOCK_GUARD:
                 _STORE_LOCK_HOLDERS.pop(key, None)
+                self._locked_store_depth -= 1
+                self._manifests_cache_ready = False
             try:
                 fcntl.flock(fd, fcntl.LOCK_UN)
             except OSError:
@@ -527,8 +634,15 @@ class Publisher:
         path = self.config.anchor_record
         if not path.exists():
             return {"genesis_txid": self.config.genesis_txid.lower(), "anchors": []}
+        # Bounded, no-follow read (A29): the store is attacker-writable
+        # in the threat model, so a plain read_text here used to follow
+        # a planted symlink and load an unbounded file into memory,
+        # while the write path was already hardened with O_NOFOLLOW.
+        data = _read_bounded_file(
+            path, max_bytes=MAX_ANCHOR_STORE_BYTES, what="anchor record store"
+        )
         try:
-            store = json.loads(path.read_text(encoding="utf-8"))
+            store = json.loads(data)
         except (OSError, ValueError) as exc:
             raise PublisherError(
                 f"anchor record store is unreadable: {path}"
@@ -644,19 +758,58 @@ class Publisher:
         still fails closed the moment an acceptance needs checking. A
         path that exists but is not a directory is a misconfiguration
         and raises.
+
+        Every envelope is read through :func:`_read_bounded_file`
+        (A30): a symlinked file, a symlinked directory, a FIFO, or an
+        over-large file is refused instead of followed or read
+        unbounded — a symlink to ``/dev/zero`` used to hang the
+        publisher (or grow memory until ``MemoryError``) while the
+        store lock was held. The directory is read at most once per
+        locked operation: the envelopes are cached until the outermost
+        store lock releases, so the re-derivation steps inside one
+        checkpoint share a single read while later checkpoints still
+        see newly dropped envelopes.
         """
+        if self._manifests_cache_ready:
+            cached = self._manifests_cache
+            return list(cached) if cached is not None else None
         envelopes = list(self.config.manifests)
         if self.config.manifests_dir is not None:
             directory = self.config.manifests_dir
+            if directory.is_symlink():
+                raise PublisherError(
+                    "manifests_dir is a symlink; refusing to follow it: "
+                    f"{directory}"
+                )
             if directory.exists() and not directory.is_dir():
                 raise PublisherError(
                     f"manifests_dir is not a directory: {directory}"
                 )
             if directory.is_dir():
-                for path in sorted(directory.glob("*.json")):
+                entries = sorted(directory.glob("*.json"))
+                if len(entries) > MAX_MANIFEST_FILES:
+                    raise PublisherError(
+                        f"manifests_dir holds {len(entries)} manifest "
+                        f"files, over the maximum of {MAX_MANIFEST_FILES}: "
+                        f"{directory}"
+                    )
+                total_bytes = 0
+                for path in entries:
+                    data = _read_bounded_file(
+                        path,
+                        max_bytes=MAX_MANIFEST_BYTES,
+                        what="manifest envelope",
+                    )
+                    total_bytes += len(data)
+                    if total_bytes > MAX_MANIFEST_TOTAL_BYTES:
+                        raise PublisherError(
+                            "manifest envelopes exceed maximum of "
+                            f"{MAX_MANIFEST_TOTAL_BYTES} bytes in total: "
+                            f"{directory}"
+                        )
                     try:
                         envelope = json.loads(
-                            path.read_text(encoding="utf-8"),
+                            data,
                             object_pairs_hook=_no_duplicate_object,
                         )
                     except (OSError, ValueError) as exc:
@@ -668,7 +821,11 @@ class Publisher:
                             f"manifest envelope is not a JSON object: {path}"
                         )
                     envelopes.append(envelope)
-        return envelopes or None
+        result = envelopes or None
+        if self._locked_store_depth > 0:
+            self._manifests_cache = list(result) if result is not None else None
+            self._manifests_cache_ready = True
+        return result
 
     def _read_verified_events(self) -> list[dict]:
         """Read and verify the journal; any failure raises (fail-closed)."""

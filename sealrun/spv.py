@@ -1086,7 +1086,8 @@ def apply_chain_inclusion(result: dict, verifier: SPVVerifier) -> dict:
     and ``verify_journal_against_anchor_chain`` (``result["chain"]``
     plus per-anchor journal entries). Returns a new dict; the input
     is not mutated. Top-level ``chain_inclusion_verified`` is True
-    only when every anchor's inclusion verifies.
+    only when every anchor's inclusion verifies, and the aggregate
+    top-level ``verified`` is folded with it (A15).
     """
     if "chain" in result:
         chain = dict(result["chain"])
@@ -1112,6 +1113,8 @@ def apply_chain_inclusion(result: dict, verifier: SPVVerifier) -> dict:
         return {
             **result,
             "chain": chain,
+            # A15: fold the inclusion check into the aggregate `verified`.
+            "verified": bool(result.get("verified", True)) and all_verified,
             "chain_inclusion_verified": all_verified,
         }
     merged = []
@@ -1134,6 +1137,8 @@ def apply_chain_inclusion(result: dict, verifier: SPVVerifier) -> dict:
     return {
         **result,
         "anchors": merged,
+        # A15: fold the inclusion check into the aggregate `verified`.
+        "verified": bool(result.get("verified", True)) and all_verified,
         "chain_inclusion_verified": all_verified,
     }
 
@@ -1199,7 +1204,8 @@ def apply_bump_inclusion(
     no supplied BUMP verify as False. Same two result shapes and
     non-mutating contract as apply_chain_inclusion. Top-level
     ``bump_inclusion_verified`` is True only when every anchor's BUMP
-    verifies.
+    verifies, and the aggregate top-level ``verified`` is folded with
+    it (A15).
     """
     if not isinstance(bumps, dict):
         raise ValueError("BUMPs must map txid -> BUMP")
@@ -1235,6 +1241,8 @@ def apply_bump_inclusion(
         return {
             **result,
             "chain": chain,
+            # A15: fold the BUMP check into the aggregate `verified`.
+            "verified": bool(result.get("verified", True)) and all_verified,
             "bump_inclusion_verified": all_verified,
         }
     merged = []
@@ -1264,6 +1272,8 @@ def apply_bump_inclusion(
     return {
         **result,
         "anchors": merged,
+        # A15: fold the BUMP check into the aggregate `verified`.
+        "verified": bool(result.get("verified", True)) and all_verified,
         "bump_inclusion_verified": all_verified,
     }
 

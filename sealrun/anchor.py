@@ -596,6 +596,24 @@ def verify_journal_against_anchor_chain(
     journal). A non-zero tail is legitimate between anchors; it is
     reported so callers can see it, not treated as failure.
 
+    ``chain_inclusion_verified`` starts False meaning "not yet
+    checked", not "failed": inclusion is an optional check applied
+    afterwards by ``sealrun.spv.apply_chain_inclusion`` (or the BUMP /
+    BEEF equivalents), which folds its outcome into the aggregate
+    top-level ``verified`` (A15). A result whose ``verified`` is True
+    therefore means every check actually applied passed; it does not
+    by itself claim on-chain inclusion.
+
+    The nested ``chain["verified"]`` is anchor-chain continuity ONLY,
+    and the apply_* helpers deliberately do NOT fold their outcomes
+    into it: ``evaluate_anchor_acceptance`` reads it as the
+    ``journal_chain`` predicate, so folding a failed SPV / BUMP /
+    BEEF / signature / binding / header-chain check into it would
+    misreport that failure as "anchor chain continuity is not
+    verified". The aggregate of the checks actually applied lives at
+    top-level ``verified`` only; a consumer that wants the aggregate
+    must read the top level, never ``chain["verified"]``.
+
     Freshness is never provided. The result therefore always reports
     ``freshness: "unavailable"`` and ``freshness_available: False``; an
     empty anchor list is not "current", it is a withheld freshness claim.
@@ -931,7 +949,9 @@ def apply_anchor_signatures(result: dict, verifier: AnchorSignatureVerifier) -> 
     and ``verify_journal_against_anchor_chain`` (``result["chain"]``
     plus per-anchor journal entries). Returns a new dict; the input
     is not mutated. Top-level ``anchor_signatures_verified`` is True
-    only when every anchor's input signature verifies.
+    only when every anchor's input signature verifies, and the
+    aggregate top-level ``verified`` is folded with it (A15): a failed
+    signature check flips ``verified`` to False as well.
     """
     if "chain" in result:
         chain = dict(result["chain"])
@@ -956,6 +976,10 @@ def apply_anchor_signatures(result: dict, verifier: AnchorSignatureVerifier) -> 
         return {
             **result,
             "chain": chain,
+            # A15: the aggregate `verified` is the conjunction of the
+            # checks applied so far, so a failed signature check also
+            # flips the aggregate a `jq .verified` consumer reads.
+            "verified": bool(result.get("verified", True)) and all_verified,
             "anchor_signatures_verified": all_verified,
         }
     merged = []
@@ -977,6 +1001,8 @@ def apply_anchor_signatures(result: dict, verifier: AnchorSignatureVerifier) -> 
     return {
         **result,
         "anchors": merged,
+        # A15: fold the signature check into the aggregate `verified`.
+        "verified": bool(result.get("verified", True)) and all_verified,
         "anchor_signatures_verified": all_verified,
     }
 
@@ -1051,7 +1077,8 @@ def apply_payload_binding(result: dict, fetcher: "AnchorTxFetcher") -> dict:
 
     Same two result shapes and non-mutating contract as
     :func:`apply_anchor_signatures`. Top-level
-    ``payload_binding_verified`` is True only when every anchor binds.
+    ``payload_binding_verified`` is True only when every anchor binds,
+    and the aggregate top-level ``verified`` is folded with it (A15).
     """
     def _binding_for(summary: dict) -> dict:
         txid = summary.get("txid", "")
@@ -1120,6 +1147,8 @@ def apply_payload_binding(result: dict, fetcher: "AnchorTxFetcher") -> dict:
         return {
             **result,
             "chain": chain,
+            # A15: fold the binding check into the aggregate `verified`.
+            "verified": bool(result.get("verified", True)) and all_verified,
             "payload_binding_verified": all_verified,
         }
     merged = []
@@ -1137,6 +1166,8 @@ def apply_payload_binding(result: dict, fetcher: "AnchorTxFetcher") -> dict:
     return {
         **result,
         "anchors": merged,
+        # A15: fold the binding check into the aggregate `verified`.
+        "verified": bool(result.get("verified", True)) and all_verified,
         "payload_binding_verified": all_verified,
     }
 
@@ -1158,7 +1189,8 @@ def apply_header_chain(result: dict, verifier: Any) -> dict:
     and ``verify_journal_against_anchor_chain`` (``result["chain"]``
     plus per-anchor journal entries). Returns a new dict; the input
     is not mutated. Top-level ``header_chain_verified`` is True only
-    when every anchor's block chains back to the checkpoint.
+    when every anchor's block chains back to the checkpoint, and the
+    aggregate top-level ``verified`` is folded with it (A15).
     """
     if "chain" in result:
         chain = dict(result["chain"])
@@ -1186,6 +1218,8 @@ def apply_header_chain(result: dict, verifier: Any) -> dict:
         return {
             **result,
             "chain": chain,
+            # A15: fold the header-chain check into the aggregate `verified`.
+            "verified": bool(result.get("verified", True)) and all_verified,
             "header_chain_verified": all_verified,
         }
     merged = []
@@ -1210,5 +1244,7 @@ def apply_header_chain(result: dict, verifier: Any) -> dict:
     return {
         **result,
         "anchors": merged,
+        # A15: fold the header-chain check into the aggregate `verified`.
+        "verified": bool(result.get("verified", True)) and all_verified,
         "header_chain_verified": all_verified,
     }

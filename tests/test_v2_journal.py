@@ -911,18 +911,54 @@ def test_show_chain_draws_broken_chain_and_keeps_exit_1(tmp_path, capsys):
 
 
 def test_show_chain_on_empty_and_missing_journal(tmp_path, capsys):
+    # A23: a missing or empty journal verifies nothing, so audit-verify
+    # fails closed instead of printing "AUDIT OK: 0 event(s)". The
+    # chain view is still drawn as a diagnostic; the ERROR line and
+    # exit 1 stand.
     missing = tmp_path / "missing.jsonl"
-    assert main(["audit-verify", "--journal", str(missing), "--show-chain"]) == 0
-    output = capsys.readouterr().out
-    assert "AUDIT OK: 0 event(s)" in output
-    assert f"SealRun journal chain — {missing}" in output
-    assert "Journal is empty: no events recorded." in output
-    assert "Chain intact" not in output
+    assert main(["audit-verify", "--journal", str(missing), "--show-chain"]) == 1
+    captured = capsys.readouterr()
+    assert "AUDIT OK" not in captured.out
+    assert f"SealRun journal chain — {missing}" in captured.out
+    assert "Journal is empty: no events recorded." in captured.out
+    assert "Chain intact" not in captured.out
+    assert "ERROR: no audit events to verify" in captured.err
 
     empty = tmp_path / "empty.jsonl"
     empty.write_text("", encoding="utf-8")
-    assert main(["audit-verify", "--journal", str(empty), "--show-chain"]) == 0
-    assert "Journal is empty: no events recorded." in capsys.readouterr().out
+    assert main(["audit-verify", "--journal", str(empty), "--show-chain"]) == 1
+    captured = capsys.readouterr()
+    assert "AUDIT OK" not in captured.out
+    assert "Journal is empty: no events recorded." in captured.out
+    assert "ERROR: no audit events to verify" in captured.err
+
+
+def test_audit_verify_fails_closed_on_missing_empty_and_fragment_only_journal(
+    tmp_path, capsys
+):
+    # A23: vacuous verification is an error at the CLI layer. A journal
+    # holding only an incomplete trailing fragment verified zero
+    # complete events, so it fails the same way.
+    missing = tmp_path / "missing.jsonl"
+    assert main(["audit-verify", "--journal", str(missing)]) == 1
+    captured = capsys.readouterr()
+    assert "AUDIT OK" not in captured.out
+    assert "ERROR: no audit events to verify" in captured.err
+
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    assert main(["audit-verify", "--journal", str(empty)]) == 1
+    captured = capsys.readouterr()
+    assert "AUDIT OK" not in captured.out
+    assert "ERROR: no audit events to verify" in captured.err
+
+    fragment_only = tmp_path / "fragment.jsonl"
+    fragment_only.write_text('{"seq": 1, "event_type": "verif', encoding="utf-8")
+    assert main(["audit-verify", "--journal", str(fragment_only)]) == 1
+    captured = capsys.readouterr()
+    assert "AUDIT OK" not in captured.out
+    assert "no complete audit events to verify" in captured.err
+    assert "incomplete trailing fragment" in captured.err
 
 
 def test_show_chain_windows_long_journals(tmp_path, capsys):

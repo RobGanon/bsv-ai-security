@@ -14,6 +14,7 @@ import stat
 
 import pytest
 
+from sealrun import signer_cli
 from sealrun.anchor import decode_anchor_payload, encode_anchor_payload
 from sealrun.bsv import (
     SIGHASH_ALL_FORKID,
@@ -1291,3 +1292,239 @@ def test_a26_backoff_engages_through_sign_flow(env):
                       sleep_fn=sleeps.append)
     assert sleeps == [30]
     assert _counter_value(env) == 5
+
+
+# --- A27: username timing oracle ---------------------------------------------
+#
+# The rate-limit half of A27 was already closed by PR #65 (progressive
+# backoff, A26 section above). The residual fixed here is the timing
+# oracle: a wrong username used to return before the 600k-iteration
+# PBKDF2 ran (0.3 ms vs ~700 ms), so timing said which factor failed.
+# Both factors are now always checked. The counting test is the
+# deterministic regression test (it fails on unfixed code, where
+# verify_password is never called for a wrong username); the timing
+# test measures the property directly.
+
+
+def test_a27_wrong_username_still_runs_the_password_check(env, monkeypatch):
+    calls = []
+    real_verify = signer_cli.verify_password
+
+    def counting(password, record):
+        calls.append(password)
+        return real_verify(password, record)
+
+    monkeypatch.setattr(signer_cli, "verify_password", counting)
+    ok, _ = _try_auth(env, username="mallory")
+    assert not ok
+    assert len(calls) == 1  # unfixed code: 0 — it returned before the KDF
+
+
+def test_a27_wrong_username_and_wrong_password_cost_the_same(env):
+    import time
+
+    def median_seconds(username, password, runs=3):
+        samples = []
+        for _ in range(runs):
+            start = time.perf_counter()
+            ok, _ = _try_auth(env, username=username, password=password)
+            assert not ok
+            samples.append(time.perf_counter() - start)
+        samples.sort()
+        return samples[len(samples) // 2]
+
+    t_wrong_user = median_seconds("mallory", PASSWORD)
+    t_wrong_pass = median_seconds("operator", "wrong password")
+    # Both paths run the full PBKDF2; the bound is generous (fixed
+    # code measures ~1.0x; unfixed code measured ~0.0004x).
+    assert t_wrong_user >= 0.5 * t_wrong_pass
+
+
+def test_a27_non_ascii_username_fails_closed(env):
+    # compare_digest on str rejects non-ASCII; the implementation
+    # compares UTF-8 bytes, so this must return False, not raise.
+    # (Passes on unfixed code too — it guards the new comparison.)
+    ok, _ = _try_auth(env, username="opérator")
+    assert not ok
+
+
+# --- A28: signer audit log chained, authenticated, locked --------------------
+#
+# Before this fix the log was plain JSONL: no chain, no MAC, no lock,
+# and no verify function at all, so an edited, deleted, reordered, or
+# forged entry was undetectable. New names are reached through the
+# signer_cli module so these tests fail (AttributeError) on unfixed
+# code instead of failing the whole file at collection.
+
+
+def _sign_twice(env):
+    _sign_once(env, totp_time=FIXED_TIME)
+    _sign_once(env, totp_time=FIXED_TIME + 60)
+
+
+def _rewrite_log(env, entries):
+    log_path = env["dir"] / "audit.jsonl"
+    log_path.write_text(
+        "".join(json.dumps(e, sort_keys=True) + "\n" for e in entries),
+        encoding="utf-8")
+    os.chmod(log_path, 0o600)
+    return log_path
+
+
+def test_a28_entries_are_chained_and_authenticated(env):
+    _sign_once(env)
+    entries = _log_entries(env)
+    assert len(entries) == 2
+    assert entries[0]["prev"] == signer_cli._audit_log_genesis()
+    assert entries[1]["prev"] == entries[0]["chain"]
+    secret = env["config"]["totp"]["secret"]
+    for entry in entries:
+        body = {k: v for k, v in entry.items() if k not in ("prev", "chain", "mac")}
+        payload = {"prev": entry["prev"], **body}
+        expected_chain = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":"))
+            .encode("utf-8")).hexdigest()
+        assert entry["chain"] == expected_chain
+        expected_mac = hmac.new(
+            signer_cli._audit_log_mac_key(secret),
+            entry["chain"].encode("ascii"), hashlib.sha256).hexdigest()
+        assert hmac.compare_digest(entry["mac"], expected_mac)
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is True
+    assert verdict["entries"] == 2
+    assert verdict["chained_entries"] == 2
+    assert verdict["legacy_entries"] == 0
+
+
+def test_a28_edited_entry_is_detected(env):
+    _sign_once(env)
+    entries = _log_entries(env)
+    entries[-1]["txid"] = "ee" * 32  # a signature that never happened
+    _rewrite_log(env, entries)
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is False
+    assert verdict["first_bad_index"] == 1
+    assert "chain hash" in verdict["reason"]
+
+
+def test_a28_deleted_entry_is_detected(env):
+    _sign_twice(env)
+    assert len(_log_entries(env)) == 4
+    entries = _log_entries(env)
+    del entries[1]  # remove the first "signed" entry
+    _rewrite_log(env, entries)
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is False
+    assert verdict["first_bad_index"] == 1  # next entry no longer links
+
+
+def test_a28_forged_entry_is_detected(env):
+    _sign_once(env)
+    entries = _log_entries(env)
+    entries.append({"decision": "signed", "reason": "signed after approval",
+                    "ts": "2026-12-12T00:00:00+00:00", "txid": "ff" * 32,
+                    "unsigned_txid": "00" * 32})
+    _rewrite_log(env, entries)
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is False
+    assert verdict["first_bad_index"] == 2
+
+
+def test_a28_reordered_entries_are_detected(env):
+    _sign_twice(env)
+    entries = _log_entries(env)
+    entries[2], entries[3] = entries[3], entries[2]
+    _rewrite_log(env, entries)
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is False
+    assert verdict["first_bad_index"] == 2
+
+
+def test_a28_legacy_log_verifies_and_binds_the_prefix(env):
+    legacy = [
+        {"decision": "request", "reason": "signing requested",
+         "ts": "2026-10-01T00:00:00+00:00", "txid": "aa" * 32},
+        {"decision": "signed", "reason": "signed after approval",
+         "ts": "2026-10-01T00:00:01+00:00", "txid": "bb" * 32,
+         "unsigned_txid": "aa" * 32},
+    ]
+    _rewrite_log(env, legacy)
+    _sign_once(env)  # first chained entries bind the legacy prefix
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is True
+    assert verdict["legacy_entries"] == 2
+    assert verdict["chained_entries"] == 2
+    # Editing one legacy byte afterwards still breaks the chain.
+    entries = _log_entries(env)
+    entries[0]["reason"] = "signing requested (edited)"
+    _rewrite_log(env, entries)
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is False
+    assert verdict["first_bad_index"] == 2  # first chained entry's prev
+
+
+def test_a28_append_refuses_a_tampered_log(env):
+    _sign_once(env)
+    entries = _log_entries(env)
+    entries[-1]["txid"] = "ee" * 32
+    _rewrite_log(env, entries)
+    tx = _unsigned_tx(env)
+    input_fn, getpass_fn = _auth_fns(env, totp_time=FIXED_TIME + 60)
+    with pytest.raises(SignerError, match="audit log failed verification"):
+        sign_flow(env["config_path"], tx.serialize().hex(),
+                  input_fn=input_fn, getpass_fn=getpass_fn,
+                  output_fn=lambda s: None, time_fn=lambda: FIXED_TIME + 60)
+
+
+def test_a28_concurrent_appends_do_not_fork_the_chain(env):
+    import threading
+
+    def append_one(i):
+        signer_cli._append_log(env["config"], env["dir"],
+                               {"decision": f"concurrent-{i}",
+                                "reason": "test"})
+
+    threads = [threading.Thread(target=append_one, args=(i,)) for i in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    entries = _log_entries(env)
+    assert len(entries) == 8
+    assert entries[0]["prev"] == signer_cli._audit_log_genesis()
+    for prev_entry, entry in zip(entries, entries[1:]):
+        assert entry["prev"] == prev_entry["chain"]
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is True
+    assert verdict["entries"] == 8
+
+
+def test_a28_verify_log_cli(env, capsys):
+    rc = main(["verify-log", "--config", str(env["config_path"])])
+    assert rc == 1  # missing log is a failed verdict, not a vacuous pass
+    _sign_once(env)
+    rc = main(["verify-log", "--config", str(env["config_path"])])
+    assert rc == 0
+    verdict = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert verdict["verified"] is True
+    entries = _log_entries(env)
+    entries[-1]["txid"] = "ee" * 32
+    _rewrite_log(env, entries)
+    rc = main(["verify-log", "--config", str(env["config_path"])])
+    assert rc == 1
+
+
+def test_a28_missing_log_is_not_a_vacuous_pass(env):
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is False
+    assert verdict["entries"] == 0
+    assert "does not exist" in verdict["reason"]
+
+
+def test_a28_truncated_log_is_detected(env):
+    _sign_once(env)
+    log_path = env["dir"] / "audit.jsonl"
+    raw = log_path.read_bytes()
+    log_path.write_bytes(raw[:-10])  # cut the last entry mid-line, no newline
+    verdict = signer_cli.verify_signer_audit_log(env["config_path"])
+    assert verdict["verified"] is False

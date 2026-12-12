@@ -97,7 +97,10 @@ is a normal outcome — there is no emergency override.
 
 - **Authentication failure** (wrong username, password, or TOTP):
   refused, recorded as `auth_failure`. The message does not say which
-  factor failed. Failures also count toward consecutive-failure
+  factor failed — and neither does timing: the username is compared
+  in constant time and the password is always verified with the full
+  PBKDF2, whatever the username was, so a wrong username costs the
+  same as a wrong password. Failures also count toward consecutive-failure
   backoff: the first 4 consecutive failures are free, and from the
   5th on each failure sleeps a progressive delay (30s, then doubling
   to a 300s cap) before the CLI returns. There is no lockout: a
@@ -203,6 +206,41 @@ factor to work on. No passwords, TOTP codes, or key material are ever
 logged.
 A failed audit write fails the operation: a signed transaction must
 not go unrecorded.
+
+The log is **hash-chained, authenticated, and locked** — as strong
+as the journal it anchors. Every entry links to the previous entry's
+chain value (`prev`), carries a SHA-256 chain hash over its own
+contents (`chain`) and an HMAC-SHA256 over that hash under a key
+derived from the TOTP secret (`mac`), so an edited, deleted,
+reordered, or forged entry is detectable. Appends hold an exclusive
+lock and re-verify the existing chain first, so a tampered log fails
+the ceremony instead of being silently extended, and two concurrent
+ceremonies cannot fork the chain.
+
+Verify the log with:
+
+```sh
+sealrun signer verify-log --config ~/signer/signer.json
+```
+
+It prints a JSON verdict (`verified`, entry counts, and the first
+bad entry index with a reason) and exits 0 only when the whole chain
+verifies. A missing log is a failed verdict, not a vacuous pass.
+Logs written before chaining are accepted as a legacy prefix — the
+first chained entry binds all preceding bytes into its `prev`, so
+editing a legacy byte after the upgrade still breaks the chain —
+but a legacy-only log has no tamper-evidence of its own until the
+first chained entry lands.
+
+**If verification fails:** do not sign on that log, and do not
+delete the log to work around it — the break is the evidence. Find
+the first bad entry from the verdict, check what changed (an edited
+`txid`, a deleted entry, a forged line), and restore the log from a
+backup you trust, or re-initialize the signer and start a fresh log
+after investigating why the contents changed. A failed verification
+caused by the wrong config (the MAC key derives from the TOTP
+secret) means the log belongs to a different signer — verify with
+that signer's config.
 
 ## Key storage honesty
 

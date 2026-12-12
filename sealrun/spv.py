@@ -1059,8 +1059,12 @@ class SPVVerifier:
         # hash string that matches its own blockhash string, with a
         # Merkle root and trivial bits, fails here. Residual: a fully
         # self-consistent fabricated block with trivial difficulty
-        # still passes --spv alone; hostile-provider proof requires
-        # the header-chain walk to a pinned checkpoint.
+        # still passes --spv alone — a single block carries no
+        # trust anchor to bound its declared bits against, so
+        # hostile-provider proof requires the header-chain walk to
+        # a pinned checkpoint, which rejects headers declaring a
+        # target more than 16x easier than the checkpoint's
+        # (Finding A12).
         try:
             recomputed = header_hash(header.to_bytes())
         except (ValueError, TypeError, AttributeError, struct.error, OverflowError):
@@ -1293,6 +1297,67 @@ class HeaderChainResult:
 DEFAULT_MAX_HEADERS = 4032
 
 
+# Checkpoint-anchored target ceiling (Finding A12): the largest
+# factor by which a walked header's declared target may exceed
+# the pinned checkpoint header's own target. Proof-of-work is
+# checked against each header's self-declared ``bits``, so without
+# a ceiling a fabricated chain extending the checkpoint can
+# declare trivial bits and mine nothing, on any network — mainnet
+# proof-of-work is not a backstop against that. A strict
+# "never easier than the checkpoint" ceiling is wrong: real
+# chains drift easier block to block (the recorded Teratestnet
+# headers 36721-36723 drift 0.45% over two blocks; real mainnet
+# windows drift up to 4.0x over 347-495 headers, across the DAA
+# activation boundary). 16x gives 4x headroom over the worst
+# real drift observed while rejecting the demonstrated attack
+# (bits 0x1f00ffff: ~195,815x easier than the checkpoint target)
+# by four orders of magnitude. It is a fallback for walks
+# without a confirmed difficulty schedule; where ``daa`` is
+# given, the exact schedule governs instead (see
+# :func:`verify_chain_to_checkpoint`).
+_MAX_TARGET_EASING_VS_CHECKPOINT = 16
+
+
+def _target_ceiling_failure(
+    walked: list[tuple[int, BlockHeader]],
+    *,
+    checkpoint_height: int,
+    checkpoint_bits: int,
+) -> str | None:
+    """Fail-closed reason if any walked header above the checkpoint
+    declares a target easier than the ceiling, else ``None``.
+
+    The checkpoint header itself defines the ceiling and is not
+    checked: it is the operator-pinned trust anchor, and its
+    target is whatever the real chain had at that height."""
+    try:
+        ceiling = _MAX_TARGET_EASING_VS_CHECKPOINT * target_from_bits(
+            checkpoint_bits
+        )
+    except ValueError:
+        return (
+            "invalid bits in checkpoint header at height "
+            f"{checkpoint_height}"
+        )
+    for height, header in walked:
+        if height <= checkpoint_height:
+            continue
+        try:
+            target = target_from_bits(header.bits)
+        except ValueError:
+            return f"invalid bits at height {height}"
+        if target > ceiling:
+            return (
+                f"target easier than checkpoint ceiling at height "
+                f"{height}: declared target exceeds "
+                f"{_MAX_TARGET_EASING_VS_CHECKPOINT}x the checkpoint "
+                "target; a chain extending the checkpoint must mine "
+                "near the checkpoint difficulty (use --daa mainnet "
+                "for exact difficulty-schedule validation)"
+            )
+    return None
+
+
 def verify_chain_to_checkpoint(
     fetcher: BlockFetcher,
     *,
@@ -1312,6 +1377,19 @@ def verify_chain_to_checkpoint(
     — the operator-pinned trust anchor, distributed out-of-band like
     the genesis txid.
 
+    Without ``daa``, every header above the checkpoint must
+    additionally declare a target no more than
+    ``_MAX_TARGET_EASING_VS_CHECKPOINT``x the checkpoint header's
+    own target (Finding A12). That closes the demonstrated hole
+    where a fabricated chain declares trivial bits and mines
+    nothing: self-declared proof-of-work is not a backstop on
+    any network, including mainnet. It does not stop an attacker
+    who actually mines at (or within 16x of) the checkpoint
+    difficulty — on a cheap-proof-of-work network that work is
+    cheap, so checkpoint provenance and recency remain the
+    defense there, and cumulative work is still not compared
+    across competing chains.
+
     With ``daa`` given, the walk additionally extends
     ``_DAA_INPUT_DEPTH`` headers *below* the checkpoint — each one
     authenticated the same way, by the hash its already-verified
@@ -1319,11 +1397,15 @@ def verify_chain_to_checkpoint(
     declare exactly the bits the cash DAA computes from its
     preceding window inside the walk (Finding B). The extension
     headers are inputs only; nothing is vouched for at or below
-    the checkpoint.
+    the checkpoint. The ceiling is not applied on top of the
+    exact schedule: the schedule is the authority there, and a
+    ceiling could only false-positive on a legitimate
+    schedule-valid difficulty drop over a long walk.
 
     Returns (verified, headers_checked, reason). Fail-closed: any
-    fetch error, hash mismatch, PoW failure, schedule mismatch, or
-    walk overrun returns False with a reason, never raises.
+    fetch error, hash mismatch, PoW failure, schedule mismatch,
+    ceiling failure, or walk overrun returns False with a reason,
+    never raises.
     """
     if not isinstance(tip_height, int) or not isinstance(checkpoint_height, int):
         return False, 0, "tip/checkpoint heights must be integers"
@@ -1388,16 +1470,25 @@ def verify_chain_to_checkpoint(
                         "checkpoint hash mismatch at height "
                         f"{checkpoint_height}",
                     )
-                if daa is None:
-                    return (
-                        True,
-                        checked,
-                        f"chain verified: {checked} header(s) back to "
-                        f"checkpoint {checkpoint_height}",
-                    )
                 checkpoint_header = header
                 break
             expected_hash = header.prev_hash.lower()
+        if checkpoint_header is None:
+            return False, checked, "walk ended without reaching the checkpoint"
+        if daa is None:
+            ceiling_reason = _target_ceiling_failure(
+                walked,
+                checkpoint_height=checkpoint_height,
+                checkpoint_bits=checkpoint_header.bits,
+            )
+            if ceiling_reason is not None:
+                return False, checked, ceiling_reason
+            return (
+                True,
+                checked,
+                f"chain verified: {checked} header(s) back to "
+                f"checkpoint {checkpoint_height}",
+            )
         if daa is not None and checkpoint_header is not None:
             # Authenticated DAA inputs below the checkpoint: each
             # header must hash to the prev_hash committed by its

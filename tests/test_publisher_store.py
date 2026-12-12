@@ -15,11 +15,13 @@ tests-first pattern as the keypair-output-paths review.
 """
 
 import json
+import os
 import threading
 
 import pytest
 
-from sealrun.publisher import Publisher, PublisherConfig
+from sealrun.core import VerificationError
+from sealrun.publisher import Publisher, PublisherConfig, PublisherError
 
 
 def _config(tmp_path, *, genesis="0" * 64):
@@ -159,3 +161,84 @@ def test_stale_tmp_from_crashed_save_does_not_break_next_save(tmp_path):
     new = _store(marker=6)
     publisher._save_store(new)
     assert publisher._load_store()["anchors"] == new["anchors"]
+
+
+def test_save_fsyncs_file_before_replace_and_directory_after(tmp_path, monkeypatch):
+    """The save must fsync the tmp file before the rename and the parent
+    directory after it (A18).
+
+    Without the file fsync the new bytes may still sit in the page cache
+    when the process dies, and without the directory fsync the rename
+    itself may not survive a crash — either way a broadcast txid that
+    was only ever in memory is lost and the record stays "pending", so
+    the next tick re-broadcasts against a spent UTXO. The event order
+    is asserted, not just the calls: fsync, then replace, then the
+    directory fsync.
+    """
+    import sealrun.publisher as publisher_mod
+
+    publisher = Publisher(_config(tmp_path))
+    events: list[str] = []
+    real_fsync = os.fsync
+    real_replace = os.replace
+
+    def _spy_fsync(fd):
+        events.append("fsync")
+        return real_fsync(fd)
+
+    def _spy_replace(src, dst):
+        events.append("replace")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "fsync", _spy_fsync)
+    monkeypatch.setattr(os, "replace", _spy_replace)
+    monkeypatch.setattr(
+        publisher_mod,
+        "_fsync_directory",
+        lambda p: events.append("dir-fsync"),
+        raising=False,
+    )
+    publisher._save_store(_store(marker=9))
+    assert events == ["fsync", "replace", "dir-fsync"]
+    assert publisher._load_store()["anchors"] == _store(marker=9)["anchors"]
+
+
+def test_save_file_fsync_failure_fails_closed(tmp_path, monkeypatch):
+    """A failed file fsync must refuse the save, not install an unsynced
+    store (A18): the old store stays in place."""
+    store_path = tmp_path / "anchors.json"
+    old = _store(marker=10)
+    store_path.write_text(json.dumps(old), encoding="utf-8")
+    publisher = Publisher(_config(tmp_path))
+
+    def _boom(_fd):
+        raise OSError("simulated fsync failure")
+
+    monkeypatch.setattr(os, "fsync", _boom)
+    with pytest.raises(PublisherError, match="cannot fsync anchor record store"):
+        publisher._save_store(_store(marker=11))
+    assert json.loads(store_path.read_text(encoding="utf-8")) == old
+    assert publisher._load_store()["anchors"] == old["anchors"]
+
+
+def test_save_directory_fsync_failure_fails_closed(tmp_path, monkeypatch):
+    """A failed directory fsync must refuse the save, not report success
+    for a rename whose durability is unconfirmed (A18).
+
+    The rename itself already happened, so the new store is on disk;
+    the error is the fail-closed signal that its durability was not
+    established.
+    """
+    import sealrun.publisher as publisher_mod
+
+    publisher = Publisher(_config(tmp_path))
+
+    def _boom(_path):
+        raise VerificationError("simulated directory fsync failure")
+
+    monkeypatch.setattr(publisher_mod, "_fsync_directory", _boom, raising=False)
+    with pytest.raises(
+        PublisherError, match="cannot fsync anchor record store directory"
+    ):
+        publisher._save_store(_store(marker=12))
+    assert publisher._load_store()["anchors"] == _store(marker=12)["anchors"]

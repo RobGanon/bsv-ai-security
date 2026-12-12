@@ -126,9 +126,73 @@ def _read_beef(path: Path):
         raise VerificationError(f"malformed --beef-file: {exc}") from exc
 
 
-def _write_json(path: Path, obj):
+def _write_text_atomic(path: Path, content: str, *, mode: int = 0o644) -> None:
+    """Write ``content`` to ``path`` atomically, refusing symlinks (A35).
+
+    CLI ``--output`` paths are operator-chosen: a trailing symlink must
+    never redirect the bytes into another file, and a crash mid-write
+    must never leave a half-written output behind. The bytes go to a
+    fresh temp file in the same directory (created 0600 by mkstemp, then
+    fchmod to ``mode`` before any byte is written) and are installed
+    with os.replace(). Overwriting an existing regular file is allowed;
+    a symlink at the destination is refused before and after the temp
+    write, so a swap in between cannot redirect the install either.
+    The mode is set explicitly: these outputs are publishable,
+    non-secret JSON/text, so 0644 is the intended mode regardless of
+    umask. (``_write_json_new`` keeps its own exclusive-create path for
+    manifests, which must never overwrite.)
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(obj, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    if os.path.islink(path):
+        raise VerificationError(f"refuses to overwrite symlink: {path}")
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            os.fchmod(fd, mode)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    if os.path.islink(path):
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise VerificationError(f"refuses to overwrite symlink: {path}")
+    try:
+        os.replace(tmp_path, path)
+    except OSError:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    # fsync the directory so the rename itself is durable.
+    try:
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(dir_fd)
+
+
+def _write_json(path: Path, obj):
+    _write_text_atomic(
+        path, json.dumps(obj, indent=2, sort_keys=True) + "\n"
+    )
 
 
 def _write_json_new(path: Path, obj) -> str:
@@ -3393,8 +3457,8 @@ def main(argv=None):
                         woc_base=woc_base,
                         network=args.network,
                     )
-                    args.export_unsigned.write_text(
-                        result["unsigned_hex"] + "\n", encoding="utf-8"
+                    _write_text_atomic(
+                        args.export_unsigned, result["unsigned_hex"] + "\n"
                     )
                     print(json.dumps({
                         "action": "exported-unsigned",

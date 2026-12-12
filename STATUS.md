@@ -52,6 +52,10 @@ fixed but no test proves it. *open* = not fixed.
   `manifest_accepted` in `audit-append`, directing users to
   `audit-manifest-accepted`. A chain-preserving repair path for
   already-poisoned journals is still not implemented.
+- **A11 residual:** a group/world-writable parent directory still
+  permits DoS and post-write substitution of the fresh key/config;
+  atomic writes fix planting only. Follow-up idea: create a new
+  `keys/` dir with mode 0700.
 
 ## Still open (from the 2026-10-21 independent review)
 

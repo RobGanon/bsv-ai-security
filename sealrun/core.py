@@ -435,7 +435,16 @@ def _write_key_bytes_replace(path: Path, data: bytes, mode: int) -> None:
         except OSError:
             pass
         raise OSError(f"refuses to overwrite symlink: {path}")
-    os.replace(tmp_path, path)
+    try:
+        os.replace(tmp_path, path)
+    except OSError:
+        # A failed rename must not leave the 0600 temp file — which
+        # holds the private key — behind at its predictable path.
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
     # fsync the directory so the rename itself is durable.
     try:
         dir_fd = os.open(path.parent, os.O_RDONLY)
@@ -481,7 +490,16 @@ def generate_keypair(private_path: Path, public_path: Path, force: bool = False)
     # replaced, never written through (A11).
     if force:
         _write_key_bytes_replace(private_path, private_bytes, 0o600)
-        _write_key_bytes_replace(public_path, public_bytes, 0o644)
+        try:
+            _write_key_bytes_replace(public_path, public_bytes, 0o644)
+        except BaseException:
+            # Do not leave a partial keypair behind if the public half
+            # could not be created.
+            try:
+                os.unlink(private_path)
+            except OSError:
+                pass
+            raise
     else:
         _write_key_bytes_exclusive(private_path, private_bytes, 0o600)
         try:

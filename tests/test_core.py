@@ -405,6 +405,25 @@ def test_generate_keypair_force_sets_mode_on_replaced_file(tmp_path):
     assert stat.S_IMODE(private_path.stat().st_mode) == 0o600
 
 
+def test_generate_keypair_force_failed_replace_removes_temp_file(tmp_path):
+    """A11 follow-up: if os.replace() fails, the 0600 temp file holding
+    the private key must not be left behind at its predictable path.
+
+    A non-empty directory at the private path makes the rename fail;
+    the temp file is removed and no public half is created.
+    """
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    private_path.mkdir()
+    (private_path / "keep").write_bytes(b"not empty")
+
+    with pytest.raises(OSError):
+        generate_keypair(private_path, public_path, force=True)
+
+    assert not (tmp_path / ".private.wif.tmp").exists()
+    assert not public_path.exists()
+
+
 def test_generate_keypair_never_writes_into_planted_file(tmp_path):
     """A11: a file planted between the exists-check and the open must
     never receive key material.

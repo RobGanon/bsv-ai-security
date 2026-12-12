@@ -12,11 +12,13 @@ import pytest
 
 from sealrun.anchor import encode_anchor_payload, verify_anchor_chain
 from sealrun.spv import (
+    MAX_RESPONSE_BYTES,
     SPVUnavailable,
     SPVVerifier,
     BlockHeader,
     InclusionResult,
     WoCBlockFetcher,
+    _urllib_get,
     apply_chain_inclusion,
     header_hash,
     merkle_path,
@@ -412,6 +414,118 @@ def test_woc_fetcher_rejects_plaintext_base():
         WoCBlockFetcher(base_url="http://api.example.com/v1")
     fetcher = WoCBlockFetcher(base_url="http://127.0.0.1:9")
     assert fetcher.base_url == "http://127.0.0.1:9"
+
+
+# --- _urllib_get redirect / size cap (A38) --------------------------------
+
+def _run_server(server):
+    import threading
+
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_urllib_get_refuses_cross_host_redirect():
+    """Regression (A38): urlopen followed redirects to any host."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Target(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'{"from": "other-host"}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    # 127.0.0.2 is a different host from 127.0.0.1, no DNS involved.
+    target = HTTPServer(("127.0.0.2", 0), Target)
+    _run_server(target)
+    try:
+        class Redirector(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header(
+                    "Location",
+                    f"http://127.0.0.2:{target.server_port}/",
+                )
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        source = HTTPServer(("127.0.0.1", 0), Redirector)
+        _run_server(source)
+        try:
+            with pytest.raises(ConnectionError, match="redirect"):
+                _urllib_get("GET", f"http://127.0.0.1:{source.server_port}/")
+        finally:
+            source.shutdown()
+            source.server_close()
+    finally:
+        target.shutdown()
+        target.server_close()
+
+
+def test_urllib_get_follows_same_host_redirect():
+    """Same-host redirects still work: the fix must not over-block."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/old":
+                self.send_response(302)
+                self.send_header("Location", "/new")
+                self.end_headers()
+                return
+            body = b'{"ok": true}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    _run_server(server)
+    try:
+        status, body = _urllib_get(
+            "GET", f"http://127.0.0.1:{server.server_port}/old"
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert status == 200
+    assert body == b'{"ok": true}'
+
+
+def test_urllib_get_refuses_oversize_response():
+    """Regression (A38): resp.read() was unbounded."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Big(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", str(MAX_RESPONSE_BYTES + 1))
+            self.end_headers()
+            self.wfile.write(b"x" * (MAX_RESPONSE_BYTES + 1))
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Big)
+    _run_server(server)
+    try:
+        with pytest.raises(ConnectionError, match="exceeds"):
+            _urllib_get("GET", f"http://127.0.0.1:{server.server_port}/")
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 # --- CLI --spv -------------------------------------------------------------

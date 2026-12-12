@@ -130,8 +130,18 @@ itself:
    headers back to this checkpoint, so obtain it from an
    independent source — never solely from the API being verified
    against. The walk is only as strong as the checkpoint's
-   provenance. This matters most on Teratestnet, where
-   proof-of-work is cheap enough to fabricate a chain.
+   provenance. Proof-of-work on its own is not a backstop on any
+   network — not even mainnet: each header's proof-of-work is
+   checked against that header's self-declared `bits`, so a
+   fabricated chain can declare trivial bits and mine nothing.
+   The walk therefore rejects any header above the checkpoint
+   whose declared target is more than 16x easier than the
+   checkpoint header's own target, and `--daa mainnet`
+   additionally validates the exact difficulty schedule. What
+   the ceiling cannot stop is an attacker who actually mines at
+   (or near) the checkpoint difficulty — on Teratestnet, where
+   proof-of-work is cheap, that work is cheap — so keep the
+   checkpoint recent and pin it from an independent source.
 
 Rotation of any of these is a key-ceremony event, out of scope for v0.1.
 
@@ -173,7 +183,10 @@ implemented in `sealrun/spv.py` (`anchor-chain-verify --header-chain
 --checkpoint-hash --checkpoint-height`): the verifier walks headers
 from each anchor's block back to the operator-pinned checkpoint,
 checking every header's hash + proof-of-work; walks are capped at
-4032 headers and fail closed past the cap. With `--daa mainnet`
+4032 headers and fail closed past the cap. Without `--daa` the
+walk still rejects any header above the checkpoint declaring a
+target more than 16x easier than the checkpoint header's own
+target (Finding A12). With `--daa mainnet`
 the walk also fetches the 146 headers below the checkpoint as
 authenticated difficulty-adjustment inputs and validates the
 difficulty schedule of every block above the checkpoint.

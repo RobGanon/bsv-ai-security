@@ -90,11 +90,44 @@ Follow-ups on the same branch: `create_bundle` in `sealrun/proof_bundle.py` now 
   atomic writes fix planting only. Follow-up idea: create a new
   `keys/` dir with mode 0700.
 
+## Batch 3 triage — A21–A38 (Dec 12, 2026; PRs #151–#161)
+
+Re-verified Dec 12, 2026 against `main` @ `537eed3e`. A31 and A32 were
+never in the still-open list above, but are recorded here because the
+Oct 21 review listed them and both were already fixed on main. A25 is
+an accepted documented limitation, not a fix. A37 is still open — its
+fix is prepared and blocked on PR #160 merging (the corrected counts
+are only true post-#160).
+
+| Item | Fix | Test |
+|---|---|---|
+| **A21** | Already fixed by PR #141 (batch 1, A11): every signer config/state write goes through `_write_private_text` — a fresh 0600 temp file + fsync + `os.replace` + directory fsync — so a crash between truncate and write can no longer destroy the TOTP secret. PR #157 adds the proof as regression tests | `tests/test_finding_a21_a22.py::test_expect_replaces_the_config_inode`, `::test_expect_crash_at_rename_leaves_the_config_intact`, `::test_expect_crash_during_write_leaves_the_config_intact` (fail on pre-A11 code) |
+| **A22** | An acknowledged `--expected-payload` override is no longer silent: `sign_flow` names the payload source (`recorded` / `override` / `command_line`), `format_review` prints a banner for an override (naming both payloads) and for a command-line payload with no recorded expectation, and an override writes an `expectation_overridden` audit entry before the review display (PR #157) | `tests/test_finding_a21_a22.py` — 5 tests (`test_override_signing_banners_the_override_in_the_review_display`, `::test_override_signing_is_recorded_in_the_audit_log`, `::test_signing_against_the_recorded_expectation_has_no_banner`, `::test_command_line_payload_without_a_recorded_expectation_is_bannered`, `::test_override_with_a_payload_identical_to_the_recorded_one_is_not_an_override`) |
+| **A23** | `audit-verify` no longer passes vacuously on a missing, empty, or fragment-only journal: it fails closed (PR #154) | `tests/test_v2_journal.py::test_audit_verify_fails_closed_on_missing_empty_and_fragment_only_journal` |
+| **A24** | Spec fix, code already correct: protocol §3 now states the cumulative `release_seq` definition — the highest acceptance in the journal up to `end_seq`, carried forward across acceptance-free intervals — instead of the interval-scoped wording that disagreed with the code, the checkpoint cache, and the chain verifier (PR #158) | `tests/test_issue9_release_seq.py::test_anchor_carries_checkpoint_forward_across_intervals`, `::test_tampered_acceptance_refuses_anchor` (restored) |
+| **A25** | Accepted, no code: the secp256k1 scalar multiplication is not constant-time and no pure-Python change closes it; the rationale is written into REVIEW.md's known limitations, with the re-open condition (signing moving to a shared or network-facing service) (PR #159) | — |
+| **A27** | Signer auth no longer leaks the username through timing: a wrong username still runs the password check, and a non-ASCII username fails closed. The rate-limit half was already closed by PR #65 (consecutive-failure counter + progressive backoff) (PR #155) | `tests/test_signer_cli.py::test_a27_wrong_username_still_runs_the_password_check`, `::test_a27_wrong_username_and_wrong_password_cost_the_same`, `::test_a27_non_ascii_username_fails_closed` |
+| **A28** | The signer audit log is now chained and authenticated: every entry carries `prev` / `chain` (SHA-256 over prev + body) / `mac` (HMAC-SHA256 under a key derived from the TOTP secret); appends hold an exclusive flock and re-verify the chain first; new `sealrun signer verify-log` subcommand; legacy pre-chaining logs are accepted as a bound prefix; a missing log is a failed verdict, not a vacuous pass (PR #155) | `tests/test_signer_cli.py` — 9 tests (`test_a28_entries_are_chained_and_authenticated`, `::test_a28_edited_entry_is_detected`, `::test_a28_deleted_entry_is_detected`, `::test_a28_forged_entry_is_detected`, `::test_a28_reordered_entries_are_detected`, `::test_a28_legacy_log_verifies_and_binds_the_prefix`, `::test_a28_append_refuses_a_tampered_log`, `::test_a28_concurrent_appends_do_not_fork_the_chain`, `::test_a28_verify_log_cli`) |
+| **A29** | The publisher store *read* path is now bounded like the write path: symlinks and symlinked parents refused, oversize stores refused, FIFOs refused (PR #156) | `tests/test_a29_a30_publisher_read_paths.py::test_store_symlink_refused`, `::test_store_symlinked_parent_refused`, `::test_store_oversize_refused`, `::test_store_fifo_refused`, `::test_read_bounded_file_cap` |
+| **A30** | `_load_manifests` no longer follows symlinks or reads unboundedly, and the manifests dir is read once per checkpoint instead of on every checkpoint while the store lock is held (PR #156) | `tests/test_a29_a30_publisher_read_paths.py::test_manifest_symlink_refused`, `::test_manifest_dev_zero_symlink_refused`, `::test_manifest_oversize_refused`, `::test_manifests_dir_symlink_refused`, `::test_manifests_read_once_per_checkpoint`, `::test_manifests_fresh_each_checkpoint` |
+| **A31** | Already fixed on main: `--woc-base` enforces an HTTPS scheme, so the signed anchor tx cannot be sent over plaintext HTTP | `tests/test_spv.py::test_woc_base_url_scheme_enforced` |
+| **A32** | Already fixed on main: `lock_timeout_seconds` rejects non-finite values (NaN/inf), so the lock wait can no longer spin forever | `tests/test_publisher.py::test_non_finite_lock_timeout_rejected` |
+| **A33** | `_validate_record` rejects booleans for `start_seq` / `end_seq` / `release_seq`, mirroring the existing `created_at` guard — `isinstance(True, int)` no longer slips a `True` past the check (PR #161) | `tests/test_publisher.py::test_validate_record_rejects_bool_seq_fields` |
+| **A34** | Already fixed by PR #141 (batch 1, A11): non-force key creation is `O_EXCL` and force replacement is a fresh 0600 temp file + rename, with `fchmod()` on the descriptor before any byte is written — the Oct 21 permissions window and swallowed `chmod` are gone. Recorded in REVIEW.md (PR #152) | `tests/test_core.py::test_generate_keypair_never_writes_into_planted_file`, `::test_generate_keypair_force_replaces_precreated_hardlink_without_writing_through[private]`, `[public]` (A11 mechanism) |
+| **A35** | CLI output writes are now atomic and exclusive: `--output` files are written via a fresh temp file + rename, symlinks refused, explicit 0644 mode (PR #153) | `tests/test_a35_cli_output_writes.py` — 8 tests (`test_write_json_refuses_symlink_output`, `::test_write_json_replaces_via_fresh_inode`, `::test_write_json_sets_explicit_0644_mode`, `::test_write_json_overwrites_existing_regular_file`, `::test_write_text_atomic_removes_temp_file_on_failed_install`, `::test_cli_manifest_create_refuses_symlink_output`, `::test_cli_export_unsigned_refuses_symlink_output`, `::test_cli_export_unsigned_writes_file`) |
+| **A36** | Docs-only fix: `docs/phase2-publishing-foundation.md` no longer claims the config loader rejects any network except testnet — it now describes the mainnet confirmation gate accurately (testnet default, mainnet requires the explicit confirmation literal). No code change (PR #151) | Behaviour already covered by `tests/test_publishing.py::test_mainnet_requires_explicit_confirmation`, `::test_mainnet_with_confirmation_loads` |
+| **A38** | SPV/broadcast fetches are now bounded: `spv._urllib_get` follows same-host redirects only and caps response reads (PR #160) | `tests/test_spv.py::test_urllib_get_refuses_cross_host_redirect`, `::test_urllib_get_follows_same_host_redirect`, `::test_urllib_get_refuses_oversize_response`; `tests/test_bsv.py::test_urllib_request_refuses_cross_host_redirect`, `::test_urllib_request_refuses_oversize_response` |
+
 ## Still open (from the 2026-10-21 independent review)
 
-A21, A22, A23, A24, A25, A27, A28, A29, A30, A34,
-A35, A36, A37, A38.
-(A8 accepted with a written rationale and A9 fixed in round 3 — see
-the round-3 table above. A12 8a is fixed — see the fixed table above;
-A12 8b is an accepted documented residual — see above. A11–A20 and N1
-were fixed in the Dec 12, 2026 triage batches — see the fixed table above.)
+A37.
+
+(A37 fix prepared, blocked on PR #160 merging — the corrected counts are
+only true post-#160; see the batch-3 section above. A8 accepted with a
+written rationale and A9 fixed in round 3 — see the round-3 table above.
+A12 8a is fixed — see the fixed table above; A12 8b is an accepted
+documented residual — see above. A11–A20 and N1 were fixed in the
+Dec 12, 2026 triage batches — see the fixed table above. A21–A24,
+A27–A30 and A31–A36, A38 were fixed in the Dec 12, 2026 batch-three
+triage — see the batch-3 section above. A25 is an accepted documented
+limitation, not a fix — see the batch-3 section above.)

@@ -249,6 +249,7 @@ def create_anchor_payload(
     manifests: Any = None,
     public_key: Any = None,
     end_seq: int | None = None,
+    events: list[dict] | None = None,
 ) -> dict[str, Any]:
     """Create an unsigned anchor payload from a verified local journal.
 
@@ -263,6 +264,16 @@ def create_anchor_payload(
     the publisher verifies its stored records this way, so a record
     is only believed when the journal reproduces its payload.
 
+    ``events`` is the already-read journal to derive from instead of
+    re-reading ``journal`` from disk: a caller that already read the
+    journal once (the publisher, once per checkpoint) passes its
+    snapshot here, so a concurrent append cannot make the derived
+    head disagree with the head the caller already computed (A19).
+    The supplied events are re-verified (hash chain) before use, so
+    a caller passing unverified events fails closed exactly as a bad
+    journal file would. ``journal`` is ignored when ``events`` is
+    given; otherwise it is read and verified as before.
+
     Binding (issue #11): when the covered range contains any acceptance,
     ``manifests`` (the signed manifest envelopes to check acceptances
     against) and ``public_key`` (the trusted manifest-signing key) are
@@ -273,9 +284,10 @@ def create_anchor_payload(
     This only prepares commitment bytes. It does not sign, broadcast, or prove
     inclusion of a Bitcoin SV transaction.
     """
-    if journal.is_symlink() or not journal.exists() or not journal.is_file():
-        raise VerificationError("journal must exist as a regular non-symlink file")
-    events = _read_jsonl(journal)
+    if events is None:
+        if journal.is_symlink() or not journal.exists() or not journal.is_file():
+            raise VerificationError("journal must exist as a regular non-symlink file")
+        events = _read_jsonl(journal)
     _verify_audit_events(events)
     if end_seq is None:
         end_seq = len(events)

@@ -2254,9 +2254,14 @@ def main(argv=None):
     p.add_argument("--require-v2", action="store_true",
                    help="refuse to launch unless --mode v2 is used (a v2-only "
                         "deployment refuses a v1 invocation at invocation time)")
-    p.add_argument("--seal", action="store_true",
+    p.add_argument("--seal", dest="seal", action="store_true", default=True,
                    help="copy each artifact into a sealed memfd before exec, so the "
-                        "child reads a frozen snapshot (costs a copy of every artifact in RAM)")
+                        "child reads a frozen snapshot (costs a copy of every artifact in RAM); "
+                        "this is the default")
+    p.add_argument("--no-seal", dest="seal", action="store_false",
+                   help="do NOT seal artifacts: pass the verified descriptors directly, "
+                        "so a writer with access to the artifact files can change the bytes "
+                        "the child reads after verification; prints a warning at launch time")
     p.add_argument("--executable-binding", choices=("record-only", "verified"),
                    default="record-only",
                    help="executable binding (default: record-only). 'verified' "
@@ -2398,7 +2403,8 @@ def main(argv=None):
                    "checkpoint against the named network's cash-DAA "
                    "parameters (Finding B). Only 'mainnet' has a "
                    "confirmed parameter set; other chains keep "
-                   "linkage + proof-of-work only.")
+                   "linkage + proof-of-work + the checkpoint-anchored "
+                   "target ceiling (Finding A12).")
     p.add_argument("--woc-base", default=WOC_TTN_BASE,
                    help="WhatsOnChain base URL for --spv / --anchor-sig "
                    "chain data (default: Teratestnet)")

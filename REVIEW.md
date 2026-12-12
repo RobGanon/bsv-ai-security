@@ -187,15 +187,28 @@ still in progress.
   window, active since height 504032) computes from its
   preceding window inside the walk, and the walk extends 146
   headers below the checkpoint as authenticated inputs so the
-  validation is inductive from the pin. Without `--daa`, a
-  fabricated chain extending the checkpoint could still declare
-  easier targets — the schedule check is required before any
-  mainnet reliance, and it is opt-in per network because only
-  mainnet's parameters are confirmed (Teratestnet's are not, so
-  TTN walks remain linkage + proof-of-work). Cumulative work is
-  still not compared across competing chains: a single-source
-  walk has nothing to compare against, and detecting a
-  schedule-valid fork remains the pinned checkpoint's job.
+  validation is inductive from the pin. Without `--daa`, the
+  walk now rejects any header above the checkpoint whose
+  declared target is more than 16x easier than the checkpoint
+  header's own target (Finding A12, fixed Dec 2026: a
+  fabricated chain with bits 0x1f00ffff — ~195,815x easier
+  than the checkpoint target — is rejected; the ceiling is 16x
+  rather than "never easier than the checkpoint" because real
+  chains drift easier, up to 4.0x over real mainnet windows).
+  Exact schedule validation is still opt-in per network
+  because only mainnet's parameters are confirmed
+  (Teratestnet's are not). Residuals: an attacker who actually
+  mines at (or near) the checkpoint difficulty is not stopped
+  by the ceiling — on a cheap-proof-of-work network that work
+  is cheap, so checkpoint provenance and recency remain the
+  defense there. Cumulative work is still not compared across
+  competing chains: a single-source walk has nothing to compare
+  against, and detecting a schedule-valid fork remains the
+  pinned checkpoint's job. A single-block `--spv` / `--bump`
+  check on its own still accepts a fully self-consistent
+  fabricated block — one block carries no trust anchor to bound
+  its declared bits against — so hostile-provider proof needs
+  the header-chain walk.
   (Finding B, surfaced by an outside AI review pass, Oct 2026;
   the fix is verified against the BSV node source and real
   mainnet header windows, including the DAA activation

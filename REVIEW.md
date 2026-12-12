@@ -252,6 +252,32 @@ still in progress.
   caught by this binding — consumers enforce `--min-release-seq`
   for that case. Poisoned-journal repair is future work.
 
+- EC signing is not constant-time (Finding A25, accepted): the
+  secp256k1 scalar multiplication in `sealrun/bsv.py`
+  (`_scalar_mult`) is textbook double-and-add with a data-dependent
+  branch (`if k & 1`), and `_point_add` uses a variable-time modular
+  inverse (`pow(..., -1, _P)`). The operation count of a
+  multiplication is `bit-length + Hamming weight` of the scalar, so
+  the private key (via `pubkey_from_privkey`) and the RFC 6979 nonce
+  (via `sign_digest`) both leak through timing in principle. This is
+  accepted, not fixed, for three reasons. First, the module docstring
+  already discloses it ("pure-Python bignum arithmetic and is not
+  constant-time; timing side-channels would require local access to
+  the signing host"). Second, no pure-Python change closes it: a
+  Montgomery ladder would make the *addition count* uniform but the
+  underlying big-integer multiply and `pow()` inverse remain
+  variable-time in CPython, and there is no stdlib constant-time
+  bigint — a ladder would be security theatre, not a fix. Third,
+  exploitability on this deployment is weak: signing happens on the
+  offline, human-gated signer, one signature per ceremony, so an
+  attacker would need repeated high-resolution timing of rare signing
+  operations on a machine they already have local access to — and
+  that access already puts them inside the ceremony's trust
+  perimeter, where easier paths to the key exist. Re-open this if
+  signing ever moves to a shared or network-facing service: the fix
+  then is a vetted constant-time backend (C/Rust extension or HSM),
+  not a Python ladder.
+
 ## How to report
 
 File findings on issue #4, or open a PR. There is no bug bounty.

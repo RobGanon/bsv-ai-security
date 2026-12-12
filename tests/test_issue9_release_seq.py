@@ -222,6 +222,9 @@ def test_anchor_carries_checkpoint_forward_across_intervals(tmp_path):
         journal, bytes.fromhex(second["payload_hex"]), manifests, public_key
     )
     assert verified["anchored_release_seq"] == 7
+
+
+def test_tampered_acceptance_refuses_anchor(tmp_path):
     journal = tmp_path / "audit.jsonl"
     key = _make_key()
     manifests = []

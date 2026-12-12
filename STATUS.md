@@ -26,6 +26,7 @@ fixed but no test proves it. *open* = not fixed.
 | **N2** | The launcher carries `PATH` into the child, so a command found only on `PATH` still launches by name; the `launch()` docstring now describes this | `::test_n2_launch_finds_a_command_by_name_via_path`, `::test_n2_child_environment_carries_path_only` |
 | **N3** | A non-ASCII-digit TOTP code fails closed instead of raising `TypeError` out of the CLI | `::test_n3_non_ascii_totp_code_fails_closed_without_raising`, `::test_n3_non_ascii_totp_code_does_not_escape_as_an_exception` |
 | **N4** | The BUMP varint reader rejects non-canonical CompactSize, consistent with the transaction and envelope readers | `::test_n4_bump_rejects_noncanonical_varint` (3 cases), `::test_n4_beef_envelope_with_a_noncanonical_bump_is_rejected` |
+| **A11** | Key material can no longer be written into an attacker-pre-created file: `generate_keypair` creates with `O_EXCL` (non-force) or a fresh 0600 temp file + rename (force), and signer config rewrites go through a fresh 0600 temp file + rename; modes are set with `fchmod()` before writing. The suggested parent-dir writability refusal was deliberately NOT implemented: `keygen` defaults to a `keys/` dir created with umask-dependent mode (0775 under umask 0002), so a refusal would break the default flow — and planting is harmless once writes are atomic | `tests/test_core.py::test_generate_keypair_force_replaces_precreated_hardlink_without_writing_through[private]`, `[public]`, `::test_generate_keypair_never_writes_into_planted_file`, `tests/test_signer_cli.py::test_set_expectation_replaces_config_without_writing_through_hardlink` |
 | **A15** | Aggregate `verified` is the conjunction of the checks actually applied: every `apply_*` helper (SPV/BUMP/BEEF inclusion, header chain, anchor signatures, payload binding) folds its outcome into top-level `verified`, in both the plain and journal result shapes, and `anchor-chain-verify` also fails the process on a false aggregate; the initial `chain_inclusion_verified: False` still means "not yet checked", so local-only verification keeps `verified: True` | `tests/test_a15_aggregate_verified.py` — 12 tests (failed SPV/header-chain/signatures/binding/BUMP/BEEF each flip the aggregate, plain shape, passing checks keep it True, CLI stdout `verified: false` on failed SPV with exit 1; the CLI test parses stdout as JSON and asserts top-level `verified`, since the old substring assertion also matched the nested per-anchor `chain_inclusion` flag and passed vacuously on unfixed code). Nested `chain["verified"]` stays continuity-only by design — folding applied checks into it would misreport them as "anchor chain continuity is not verified" in the v2 acceptance verdict — so the aggregate lives at top-level `verified` only. |
 
 ## Fixed without a test (documentation only — no behaviour to regress)
@@ -35,6 +36,21 @@ fixed but no test proves it. *open* = not fixed.
 | **N1** | `docs/signer-cli.md` now discloses that the TOTP state file is **unauthenticated**: deleting *or forging* `last_used_step` resets single-use, and states the threat-model bound (write access to the signer directory suffices; read access to the key is still worse). No HMAC is implemented in this round. |
 | **N5** | The inline deliberation left in `sealrun/cli.py` (the "should we require the public key?" commentary) is gone; the code states the rule. |
 | **N6** | `docs/using-sealrun.md` and `docs/phase2-implementation.md` now show `audit-manifest-accepted` with `--public-key`, matching the CLI. The end-user guide previously failed at the first anchor. |
+
+## Batch 1 triage — A13/A14 (branch `fix/a13-journal-parent-symlink`)
+
+Re-verified Dec 12, 2026 against `main` @ `09798a5`. Both findings were
+still open in the form described below; the Oct 21 PoCs reproduce on
+current main (repro scripts in the PR description).
+
+| Item | Fix | Test |
+|---|---|---|
+| **A13** | The journal is now opened through a component-wise `O_NOFOLLOW` traversal (`_open_parent_dir_fd` in `sealrun/core.py`): every path component from `/` down is opened with `O_DIRECTORY \| O_NOFOLLOW` and the journal itself with `openat` on the parent descriptor, so a symlinked parent *or* ancestor is refused instead of redirecting the append. `pin_journal_identity` pins through the same traversal. The false comment (that `O_NOFOLLOW` closes a parent-directory swap) is corrected at the append site and at the module constant. | `tests/test_finding_a13_a14.py::test_append_refuses_symlinked_parent_directory`, `::test_append_refuses_symlinked_ancestor_directory`, `::test_append_refuses_symlinked_parent_with_existing_attacker_journal`, `::test_pin_journal_identity_refuses_symlinked_ancestor`, `::test_append_creates_no_directories_through_symlinked_ancestor` |
+| **A14** | Partly fixed before this PR: the append path already read prior events from the locked fd (`_read_jsonl_fd`), proven by `test_prior_events_are_read_from_the_locked_fd_not_the_path`. The residual was real: `verify_audit_journal` and `read_journal_prefix` still re-read **by path** after only an `is_symlink()` pre-check, and followed a symlinked parent to an attacker's journal. Both now open through `_open_journal_fd` (traversal + fstat regular-file check) and read from the descriptor; a symlinked parent/ancestor is refused rather than misreported as a missing journal. | `tests/test_finding_a13_a14.py::test_verify_audit_journal_refuses_symlinked_parent`, `::test_verify_audit_journal_refuses_symlinked_ancestor`, `::test_read_journal_prefix_refuses_symlinked_parent`, `::test_read_journal_prefix_refuses_symlinked_ancestor` |
+
+Notes: the same parent-symlink shape exists in `sealrun/checkpoint_cache.py::append_checkpoint_cache` (same false comment) — not the journal, so out of scope here; flagged as a follow-up. The detached channel-list side files (`write_detached_channel_list` / `load_channel_list`) open by path through the journal parent but are gated by the §5.7 ownership predicate and, when a pinned identity is passed, by the parent-inode re-check; with `pin_journal_identity` now traversal-pinned, a pre-existing symlinked ancestor can no longer be pinned silently. No change made there in this PR.
+
+Follow-ups on the same branch: `create_bundle` in `sealrun/proof_bundle.py` now reads the journal from a descriptor (`_open_journal_fd` / `_read_all_fd`) instead of `Path.read_bytes()` after verification, closing the verify-to-read path swap; `_ensure_journal_parent` refuses before creating directories when an existing ancestor is a symlink, so no directories are created inside an attacker target. Behaviour change (intended posture, noted for the release notes): a legitimate journal under a symlinked ancestor (e.g. a symlinked home directory) is now refused instead of followed.
 
 ## Round 3 — A1 residual + A9 (branch `a1-predecessor-verification`)
 
@@ -64,6 +80,10 @@ fixed but no test proves it. *open* = not fixed.
   `manifest_accepted` in `audit-append`, directing users to
   `audit-manifest-accepted`. A chain-preserving repair path for
   already-poisoned journals is still not implemented.
+- **A11 residual:** a group/world-writable parent directory still
+  permits DoS and post-write substitution of the fresh key/config;
+  atomic writes fix planting only. Follow-up idea: create a new
+  `keys/` dir with mode 0700.
 
 ## Still open (from the 2026-10-21 independent review)
 

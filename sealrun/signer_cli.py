@@ -1098,13 +1098,66 @@ def check_hard_rules(tx: Tx, config: dict[str, Any],
     }
 
 
-def format_review(tx: Tx, info: dict[str, Any], config: dict[str, Any]) -> str:
-    """Human review display, built from the signer's own decode."""
+def _same_payload(a: str | None, b: str | None) -> bool:
+    """True when two payload hex strings name the same bytes.
+
+    Hex comparison is byte-wise (so ``AB..`` and ``ab..`` match); a
+    malformed value falls back to a case-insensitive string compare
+    rather than raising.
+    """
+    if a is None or b is None:
+        return a is b
+    try:
+        return hmac.compare_digest(bytes.fromhex(a), bytes.fromhex(b))
+    except ValueError:
+        return a.lower() == b.lower()
+
+
+def format_review(tx: Tx, info: dict[str, Any], config: dict[str, Any], *,
+                  expected_source: str = "recorded",
+                  recorded_payload_hex: str | None = None,
+                  override_payload_hex: str | None = None) -> str:
+    """Human review display, built from the signer's own decode.
+
+    ``expected_source`` names where the payload this signing is checked
+    against came from: ``"recorded"`` (the expectation recorded with
+    `signer expect`, or a command-line payload identical to it),
+    ``"override"`` (a command-line ``--expected-payload`` that differs
+    from the recorded expectation), or ``"command_line"`` (a
+    command-line payload with no recorded expectation at all). The two
+    non-recorded cases print a loud banner first (A22): without it the
+    display is formatted identically to a legitimate signing and the
+    operator cannot tell the recorded out-of-band check was bypassed.
+    """
     payload = info["payload"]
     anchor_script = build_p2pkh_script_for_address(
         config["anchor_address"], config["network"]
     )
-    lines = [
+    lines = []
+    if expected_source == "override":
+        lines += [
+            "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+            "!!! WARNING: --expected-payload OVERRIDES the recorded "
+            "expectation !!!",
+            "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+            "This signing is checked against a command-line payload, NOT",
+            "the payload recorded with `sealrun signer expect`. The",
+            "recorded out-of-band check is bypassed for this signing:",
+            "verify this payload out-of-band before approving.",
+            f"  recorded expectation: {recorded_payload_hex}",
+            f"  command-line payload: {override_payload_hex}",
+        ]
+    elif expected_source == "command_line":
+        lines += [
+            "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+            "!!! WARNING: no expectation was recorded with `signer "
+            "expect` !!!",
+            "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",
+            "This signing is checked against a command-line payload only.",
+            "There is no recorded out-of-band expectation to compare it",
+            "against: verify this payload out-of-band before approving.",
+        ]
+    lines += [
         "=== Anchor transaction for review ===",
         f"Network: {config['network']}",
         f"Unsigned tx hash: {info['unsigned_txid']}",
@@ -1291,11 +1344,37 @@ def sign_flow(config_path: str | Path, tx_hex: str, *,
         except SignerError:
             pass  # the refusal stands even if the audit log write fails
         raise
+    # Where did the payload this signing is checked against come from?
+    # A command-line --expected-payload that differs from the recorded
+    # expectation bypasses the operator's out-of-band check (A22): the
+    # recorded value is ignored and the check passes against the
+    # builder-supplied payload. Name the source so the review display
+    # can banner it and the audit log can record it.
+    recorded = config.get("expected_payload_hex")
+    if expected_payload_hex is None or _same_payload(expected_payload_hex, recorded):
+        expected_source = "recorded"
+    elif recorded is None:
+        expected_source = "command_line"
+    else:
+        expected_source = "override"
+    if expected_source == "override":
+        _append_log(config, config_dir, {
+            "decision": "expectation_overridden",
+            "txid": info["unsigned_txid"],
+            "recorded_payload_hex": recorded,
+            "override_payload_hex": expected,
+            "reason": "signing checked against a command-line payload, "
+                      "not the recorded expectation",
+        })
     _append_log(config, config_dir, {
         "decision": "request", "txid": info["unsigned_txid"],
         "reason": "signing requested",
+        "expected_payload_source": expected_source,
+        "expected_payload_hex": expected,
     })
-    output_fn(format_review(tx, info, config))
+    output_fn(format_review(tx, info, config, expected_source=expected_source,
+                            recorded_payload_hex=recorded,
+                            override_payload_hex=expected))
     if not _authenticate(config, input_fn=input_fn, getpass_fn=getpass_fn,
                          time_fn=time_fn, config_dir=config_dir,
                          sleep_fn=sleep_fn):
@@ -1311,6 +1390,7 @@ def sign_flow(config_path: str | Path, tx_hex: str, *,
     _append_log(config, config_dir, {
         "decision": "signed", "txid": signed.txid(),
         "unsigned_txid": info["unsigned_txid"], "reason": "signed after approval",
+        "expected_payload_source": expected_source,
     })
     output_fn(f"SIGNED_TX_HEX={signed_hex}")
     output_fn(f"Signed txid: {signed.txid()}")

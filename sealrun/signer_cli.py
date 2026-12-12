@@ -284,19 +284,92 @@ def _read_private_text(path: Path, what: str, *, encoding: str = "utf-8") -> str
 
 
 def _write_private_text(path: Path, text: str, *, exclusive: bool = False) -> None:
-    """Write a 0600 file, optionally refusing any existing destination."""
-    flags = os.O_WRONLY | os.O_CREAT | _O_NOFOLLOW
-    flags |= os.O_EXCL if exclusive else os.O_TRUNC
+    """Write a 0600 file, optionally refusing any existing destination.
+
+    exclusive=True creates the destination with O_EXCL: an
+    attacker-pre-created file is refused atomically, never truncated
+    (A11). exclusive=False (rewriting an existing config, as
+    set_expectation does) writes a fresh 0600 temp file in the same
+    directory and renames it into place, so the bytes never pass
+    through a pre-existing inode — a hardlink at the destination
+    keeps its old content instead of receiving the new secrets
+    (A11). The mode is set with fchmod() on the descriptor before
+    any byte is written.
+    """
+    if exclusive:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW
+        try:
+            fd = os.open(path, flags, 0o600)
+        except OSError as exc:
+            raise SignerError(f"cannot write {path}") from exc
+        try:
+            try:
+                os.fchmod(fd, 0o600)
+            except OSError:
+                pass
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError as exc:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise SignerError(f"cannot write {path}") from exc
+        return
+    tmp_path = path.with_name(f".{path.name}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW
     try:
-        fd = os.open(path, flags, 0o600)
+        fd = os.open(tmp_path, flags, 0o600)
+    except FileExistsError:
+        # Stale temp file from a crashed run: remove and recreate. The
+        # create is O_EXCL either way, so this never writes through a
+        # pre-existing inode.
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        try:
+            fd = os.open(tmp_path, flags, 0o600)
+        except OSError as exc:
+            raise SignerError(f"cannot write {path}") from exc
     except OSError as exc:
         raise SignerError(f"cannot write {path}") from exc
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(text)
     try:
-        os.chmod(path, 0o600)
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as exc:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise SignerError(f"cannot write {path}") from exc
+    try:
+        os.replace(tmp_path, path)
+    except OSError as exc:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise SignerError(f"cannot write {path}") from exc
+    # fsync the directory so the rename itself is durable.
+    try:
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
     except OSError:
         pass
+    finally:
+        os.close(dir_fd)
 
 
 def _write_private_json(

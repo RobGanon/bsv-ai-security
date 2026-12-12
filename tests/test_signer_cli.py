@@ -906,6 +906,33 @@ def test_set_expectation_updates_config(env):
     assert cfg["expected_payload_hex"] == new_payload.hex()
 
 
+def test_set_expectation_replaces_config_without_writing_through_hardlink(env):
+    """A11: rewriting the config replaces the inode; a planted hardlink
+    keeps its old content instead of receiving the new secrets.
+
+    The config is rewritten via a fresh 0600 temp file + rename, so
+    the bytes never pass through a pre-existing inode.
+    """
+    config_path = env["config_path"]
+    target = env["dir"] / "attacker.txt"
+    fake = dict(env["config"])
+    fake["totp"] = {"secret": "AAAAAAAAAAAAAAAA", "digits": 6}
+    fake["password"] = {"algorithm": "none", "hash": "00" * 32, "salt": "00" * 16}
+    target.write_text(json.dumps(fake), encoding="utf-8")
+    os.chmod(target, 0o600)
+    config_path.unlink()
+    os.link(target, config_path)
+
+    set_expectation(config_path, prev_txid="44" * 32,
+                    utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000)
+
+    assert json.loads(target.read_text())["totp"]["secret"] == "AAAAAAAAAAAAAAAA"
+    assert os.stat(config_path).st_ino != os.stat(target).st_ino
+    cfg = load_config(config_path)
+    assert cfg["expected_prev_txid"] == "44" * 32
+    assert cfg["totp"]["secret"] == "AAAAAAAAAAAAAAAA"
+
+
 def test_set_expectation_rejects_bad_hex(env):
     with pytest.raises(SignerError):
         set_expectation(env["config_path"], prev_txid="not-hex",

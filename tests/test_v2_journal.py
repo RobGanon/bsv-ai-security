@@ -207,35 +207,53 @@ def child_uid_other_than_owner() -> int:
 
 def test_new_journal_creation_fsyncs_its_directory(tmp_path, monkeypatch):
     journal = tmp_path / "audit.jsonl"
-    synced: list[Path] = []
-    monkeypatch.setattr(core, "_fsync_directory", synced.append)
+    fsynced: list[int] = []
+    real_fsync = os.fsync
+
+    def record(fd):
+        fsynced.append(os.fstat(fd).st_ino)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", record)
 
     append_audit_event(journal, "test", "created")
 
     assert journal.exists()
-    assert journal.parent in synced
+    assert tmp_path.stat().st_ino in fsynced
 
 
 def test_launch_creation_fsyncs_the_journal_directory(make_bundle, monkeypatch):
     bundle = make_bundle({"model.bin": b"model"})
-    synced: list[Path] = []
-    monkeypatch.setattr(core, "_fsync_directory", synced.append)
+    fsynced: list[int] = []
+    real_fsync = os.fsync
+
+    def record(fd):
+        fsynced.append(os.fstat(fd).st_ino)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", record)
 
     assert bundle.run() == 0
 
-    assert bundle.journal.parent in synced
+    assert bundle.journal.parent.stat().st_ino in fsynced
 
 
 def test_pin_creation_fsyncs_the_journal_directory(tmp_path, monkeypatch):
     journal = tmp_path / "audit.jsonl"
-    synced: list[Path] = []
-    monkeypatch.setattr(core, "_fsync_directory", synced.append)
+    fsynced: list[int] = []
+    real_fsync = os.fsync
+
+    def record(fd):
+        fsynced.append(os.fstat(fd).st_ino)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", record)
 
     identity = pin_journal_identity(journal, create=True)
 
     assert journal.exists()
     assert identity.file_inode == journal.stat().st_ino
-    assert journal.parent in synced
+    assert tmp_path.stat().st_ino in fsynced
 
 
 # --------------------------------------------------------------------------

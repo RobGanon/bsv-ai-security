@@ -785,6 +785,59 @@ def test_setup_accepts_quoted_file_paths(tmp_path, monkeypatch, capsys):
     assert f"- {second}" in output
 
 
+def test_setup_expands_tilde_key_and_artifact_paths(tmp_path, monkeypatch, capsys):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    artifact = home / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    private_path = home / "keys" / "private.wif"
+    public_path = home / "keys" / "public.pub"
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    _set_responses(
+        monkeypatch,
+        ["1", "~/artifact.txt", "yes", "demo-release", "1", "yes"],
+        private_key_path=private_path,
+    )
+    verified = []
+
+    result = cli._setup(
+        SimpleNamespace(
+            private_key=Path("~/keys/private.wif"),
+            public_key=Path("~/keys/public.pub"),
+        ),
+        on_verified=lambda manifest: verified.append(manifest) or 0,
+    )
+
+    assert result == 0
+    assert len(verified) == 1
+    assert private_path.is_file()
+    assert public_path.is_file()
+    assert load_public_key(public_path) == load_private_key(private_path).pubkey_compressed()
+    # No literal `~` directory was created under the working directory.
+    assert not (tmp_path / "~").exists()
+    output = capsys.readouterr().out
+    assert f"- {artifact}" in output
+    assert f"Private key: {private_path}" in output
+    assert f"--private-key {private_path}" in output
+
+
+def test_setup_tilde_expands_to_invoking_user_home_under_sudo(monkeypatch, tmp_path):
+    import pwd
+
+    uid = os.getuid()
+    invoking_home = Path(pwd.getpwuid(uid).pw_dir)
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setenv("SUDO_UID", str(uid))
+    monkeypatch.setenv("HOME", str(tmp_path / "root-home"))
+
+    assert cli._expand_user_path(Path("~/keys/private.wif")) == (
+        invoking_home / "keys" / "private.wif"
+    )
+    assert cli._expand_user_path(Path("~")) == invoking_home
+
+
 def test_setup_reports_missing_path_and_allows_retry(tmp_path, monkeypatch, capsys):
     missing = tmp_path / "missing.txt"
     existing = tmp_path / "existing.txt"

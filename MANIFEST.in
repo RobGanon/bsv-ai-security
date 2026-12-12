@@ -1,0 +1,14 @@
+# Files setuptools does not put in the source distribution (sdist) by
+# default, but that a downstream packager or tester needs to build and
+# test SealRun from the PyPI tarball.
+#
+# setuptools already includes the package .py files, tests/test*.py,
+# README and LICENSE on its own. It does not include non-Python test
+# data, helper scripts, or the installer, so those are listed here.
+# Nothing else is added: docs/ and packaging/ stay out of the sdist.
+
+include README.md
+include LICENSE
+include install.sh
+recursive-include tests *
+recursive-include scripts *

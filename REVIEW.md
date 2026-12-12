@@ -190,7 +190,7 @@ still in progress.
   validation is inductive from the pin. Without `--daa`, the
   walk now rejects any header above the checkpoint whose
   declared target is more than 16x easier than the checkpoint
-  header's own target (Finding A12, fixed Dec 2026: a
+  header's own target (Finding A12, 8a fixed Dec 2026: a
   fabricated chain with bits 0x1f00ffff — ~195,815x easier
   than the checkpoint target — is rejected; the ceiling is 16x
   rather than "never easier than the checkpoint" because real
@@ -208,7 +208,12 @@ still in progress.
   check on its own still accepts a fully self-consistent
   fabricated block — one block carries no trust anchor to bound
   its declared bits against — so hostile-provider proof needs
-  the header-chain walk.
+  the header-chain walk (8b, an accepted documented residual,
+  not a fix). Theoretical false-rejection case (independent
+  reviewer): a long no-`--daa` walk spanning a sustained
+  hashrate collapse could in principle exceed the 16x ceiling
+  and be falsely rejected — fail-closed, an availability hit,
+  not a security hole; remedy is `--daa mainnet`.
   (Finding B, surfaced by an outside AI review pass, Oct 2026;
   the fix is verified against the BSV node source and real
   mainnet header windows, including the DAA activation

@@ -22,6 +22,7 @@ fixed but no test proves it. *open* = not fixed.
 | **A6** | The launcher does not forward the caller's environment to the child (only `PATH` is carried over) | `::test_a6_launcher_does_not_forward_the_parent_environment`, `::test_a6_launcher_child_does_not_see_parent_secrets` |
 | **A7** | `sealrun publish --broadcast` exits non-zero when the broadcast fails | `::test_a7_publish_broadcast_exits_non_zero_when_the_broadcast_fails` |
 | **A10** | BEEF transactions: the txid is the hash of the raw bytes, and non-canonical CompactSize encodings are rejected | `tests/test_beef.py::test_parse_beef_rejects_noncanonical_varint`, `::test_parse_beef_rejects_txid_that_does_not_match_raw_bytes` |
+| **A12 (8a only)** | The header-chain walk (no-`--daa` path) rejects any header above the checkpoint whose declared target exceeds 16x the checkpoint header's own target; a fabricated chain with bits `0x1f00ffff` (~195,815x easier than the checkpoint target) is rejected | `tests/test_a12_target_ceiling.py` (4 tests: fabricated easy-bits chain rejected via `verify_chain_to_checkpoint` and via `HeaderChainVerifier`, single fabricated header rejected with the height in the reason, real TTN chain still verifies) |
 | **N2** | The launcher carries `PATH` into the child, so a command found only on `PATH` still launches by name; the `launch()` docstring now describes this | `::test_n2_launch_finds_a_command_by_name_via_path`, `::test_n2_child_environment_carries_path_only` |
 | **N3** | A non-ASCII-digit TOTP code fails closed instead of raising `TypeError` out of the CLI | `::test_n3_non_ascii_totp_code_fails_closed_without_raising`, `::test_n3_non_ascii_totp_code_does_not_escape_as_an_exception` |
 | **N4** | The BUMP varint reader rejects non-canonical CompactSize, consistent with the transaction and envelope readers | `::test_n4_bump_rejects_noncanonical_varint` (3 cases), `::test_n4_beef_envelope_with_a_noncanonical_bump_is_rejected` |
@@ -42,6 +43,17 @@ fixed but no test proves it. *open* = not fixed.
 | **A9** | `signer sign --expected-payload` requires `--override-expected` as an explicit acknowledgment; unacknowledged overrides refuse before any prompt | `tests/test_signer_cli.py::test_expected_payload_override_requires_the_flag`, `::test_main_return_codes` |
 | **A8** | Accepted, no code: the rationale is written into REVIEW.md's known limitations (signer config integrity is part of the signer-host trust domain) | — |
 
+## Accepted residual — A12 (8b)
+
+- **A12 8b (single-block `--spv` / `--bump` alone)** still accepts a
+  fully self-consistent fabricated block: one block carries no trust
+  anchor to bound its declared bits against, so no code change
+  inside a single-block check can fix it. Recorded as an **accepted
+  documented residual**, not a fix. Mitigation: use `--spv` together
+  with the header-chain walk — which now rejects fabricated
+  easy-bits chains (A12 8a, fixed above) — not a lone block check;
+  a lone block check is not hostile-provider proof.
+
 ## Known residual (identified in round 2, not yet fixed)
 - **`audit-append --event-type manifest_accepted` still writes an
   acceptance with no verification at all** (issue #11, the operator's
@@ -54,8 +66,9 @@ fixed but no test proves it. *open* = not fixed.
 
 ## Still open (from the 2026-10-21 independent review)
 
-A11, A12, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22,
+A11, A13, A14, A15, A16, A17, A18, A19, A20, A21, A22,
 A23, A24, A25, A27, A28, A29, A30, A34,
 A35, A36, A37, A38.
 (A8 accepted with a written rationale and A9 fixed in round 3 — see
-the round-3 table above.)
+the round-3 table above. A12 8a is fixed — see the fixed table above;
+A12 8b is an accepted documented residual — see above.)

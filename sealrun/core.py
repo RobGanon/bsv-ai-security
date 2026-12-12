@@ -357,6 +357,98 @@ def _sha256_fd(fd: int) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 
+def _write_key_bytes_exclusive(path: Path, data: bytes, mode: int) -> None:
+    """Create ``path`` holding ``data``; refuse if anything already exists.
+
+    The refusal is atomic (O_EXCL): there is no check-then-open window
+    in which an attacker could plant a file and receive the key bytes
+    (A11). A trailing symlink is refused by O_NOFOLLOW. The mode is set
+    with fchmod() on the descriptor before any byte is written, so a
+    pre-created file's lax permissions can never cover the write.
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW
+    fd = os.open(path, flags, mode)
+    try:
+        try:
+            os.fchmod(fd, mode)
+        except OSError:
+            pass
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        # A half-written file is removed so a failed create never
+        # leaves a partial key behind.
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        raise
+
+
+def _write_key_bytes_replace(path: Path, data: bytes, mode: int) -> None:
+    """Install ``data`` at ``path`` via a fresh temp file + rename.
+
+    The destination inode is never written through: a pre-created file
+    or hardlink at ``path`` is replaced, not truncated, so key bytes
+    can never land in an attacker-planted inode (A11). A symlink at
+    ``path`` is refused instead of silently replaced. The mode is set
+    with fchmod() on the temp descriptor before any byte is written.
+    """
+    if os.path.islink(path):
+        raise OSError(f"refuses to overwrite symlink: {path}")
+    tmp_path = path.with_name(f".{path.name}.tmp")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW
+    try:
+        fd = os.open(tmp_path, flags, mode)
+    except FileExistsError:
+        # Stale temp file from a crashed run: remove and recreate. The
+        # create is O_EXCL either way, so this never writes through a
+        # pre-existing inode.
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        fd = os.open(tmp_path, flags, mode)
+    try:
+        try:
+            os.fchmod(fd, mode)
+        except OSError:
+            pass
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+    # os.replace() never follows a symlink, so a swap here cannot
+    # redirect key material — but a symlink is still refused rather
+    # than silently replaced.
+    if os.path.islink(path):
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise OSError(f"refuses to overwrite symlink: {path}")
+    os.replace(tmp_path, path)
+    # fsync the directory so the rename itself is durable.
+    try:
+        dir_fd = os.open(path.parent, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(dir_fd)
+    except OSError:
+        pass
+    finally:
+        os.close(dir_fd)
+
+
 def generate_keypair(private_path: Path, public_path: Path, force: bool = False) -> None:
     # Refuse aliased output paths before creating or truncating either file.
     # resolve(strict=False) also catches distinct path spellings that point
@@ -383,18 +475,25 @@ def generate_keypair(private_path: Path, public_path: Path, force: bool = False)
     public_bytes = (key.pubkey_compressed().hex() + "\n").encode("ascii")
     # Refuse trailing symlinks at open time (not just via a pre-check), so
     # an output path cannot redirect key material into a symlink target.
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _O_NOFOLLOW
-    fd = os.open(private_path, flags, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(private_bytes)
-    fd = os.open(public_path, flags, 0o644)
-    with os.fdopen(fd, "wb") as f:
-        f.write(public_bytes)
-    try:
-        os.chmod(private_path, 0o600)
-        os.chmod(public_path, 0o644)
-    except OSError:
-        pass
+    # Non-force: O_EXCL create enforces the exists pre-check above
+    # atomically — no TOCTOU window for a planted file (A11). Force:
+    # fresh temp file + rename, so a planted file or hardlink is
+    # replaced, never written through (A11).
+    if force:
+        _write_key_bytes_replace(private_path, private_bytes, 0o600)
+        _write_key_bytes_replace(public_path, public_bytes, 0o644)
+    else:
+        _write_key_bytes_exclusive(private_path, private_bytes, 0o600)
+        try:
+            _write_key_bytes_exclusive(public_path, public_bytes, 0o644)
+        except BaseException:
+            # Do not leave a partial keypair behind if the public half
+            # could not be created.
+            try:
+                os.unlink(private_path)
+            except OSError:
+                pass
+            raise
 
 
 _HEX_COMPRESSED_PUBKEY = re.compile(r"[0-9a-fA-F]{66}")

@@ -9,12 +9,18 @@ Research preview, not beta, not 1.0. The v2 launch flow hasn't had an independen
 ## Install
 
 ```bash
+pip install sealrun  # 0.6.0 on PyPI
+```
+
+Or from source:
+
+```bash
 git clone https://github.com/RobGanon/bsv-ai-security.git
 cd bsv-ai-security
 pip install -e .
 ```
 
-No PyPI package yet. Python >= 3.10, zero dependencies (stdlib only). Linux.
+Python >= 3.10, zero dependencies (stdlib only). Linux.
 
 ## The flow (worked example: docs/using-sealrun.md)
 

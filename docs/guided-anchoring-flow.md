@@ -1,6 +1,7 @@
 # Guided demo → real keys → anchoring flow: design
 
-Approved by Rob, December 11, 2026. Status: approved; landed in the repo as build slice 1 (December 12, 2026); no code yet.
+Approved by Rob, December 11, 2026. Status: approved; build slices 1–3
+landed (design doc, stage 8, stage 9); stages 10–12 not built yet.
 
 ## Problem
 
@@ -61,6 +62,28 @@ Choosing stop ends exactly as today. Choosing continue runs stages 8–12:
 - Generate the anchor key inside the signer boundary. Show the anchor
   address. The wizard displays it; it does not retain the key.
 
+As built (slice 3): stage 9 calls the ceremony's own `init_signer`, so
+the config it creates is byte-compatible with the manual
+`sealrun signer init` path in both directions. Paths are
+`keys/signer-config.json` (config) and `keys/anchor-private.wif`
+(key), next to stage 8's real keypair; the audit log is
+`keys/signer-audit.jsonl`. The wizard passes absolute paths to
+`init_signer`, so the key/log paths stored in the config resolve from
+any directory (a relative `keys/...` key file would resolve against
+the config's own directory as `keys/keys/...` at signing time). The config is testnet-only — the network
+choice is stage 10, so there is no mainnet config path in this slice.
+The enrollment payload is the `otpauth://` URI (terminal text only, no
+QR image). The proof is a stateless TOTP check (three attempts, then
+the stage stops fail-closed): it never records the code or its
+time-step as used, so the same code may still authorize the first
+signing. Whether enrollment was proven is recorded in the wizard-owned
+`keys/signer-enrollment.json` (config path, anchor address, boolean —
+no secrets), never in the ceremony config; a missing or mismatched
+record means the proof runs again. An existing config is reused, never
+regenerated, and never re-prompts for username/password. The wizard
+never reads the anchor key file, never prints the key/WIF, and never
+stores the password or TOTP secret in the report or journal.
+
 ### Stage 10 — Network choice and funding
 - Ask network: testnet (default, pre-selected) or mainnet.
 - **Testnet:** show the anchor address and the TTN faucet link; user claims
@@ -113,8 +136,11 @@ teaches.
 ## Build slices (each: branch → PR → verify from fresh clone → Rob merges)
 
 1. **Design doc** into the repo (`docs/`) — this document, once approved.
+   Landed December 12, 2026.
 2. **Stage 8** — fork after demo + real manifest key + re-seal + real launch.
+   Landed December 12, 2026.
 3. **Stage 9** — signer config creation with TOTP enrollment proof.
+   Landed December 13, 2026.
 4. **Stage 10** — network choice + funding check (testnet faucet path first;
    mainnet confirmation screen in the same slice, funding check shared).
 5. **Stage 11 + `sealrun anchor`** — prepare/decoded-tx/ceremony handoff/

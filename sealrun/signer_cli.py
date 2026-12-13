@@ -1775,11 +1775,20 @@ def run_sign(config_path: str | Path, tx_hex: str, *,
 def init_signer(config_path: str | Path, key_path: str | Path, *,
                 input_fn: Callable[[str], str] | None = None,
                 getpass_fn: Callable[[str], str] | None = None,
-                output_fn: Callable[[str], None] | None = None) -> None:
+                output_fn: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Create a fresh testnet signer: generate the key, set the password,
     print the TOTP secret once for the authenticator app. Refuses to
     overwrite existing files and refuses mainnet (no mainnet config
-    exists in this build)."""
+    exists in this build).
+
+    Returns the created config dict, so a programmatic caller (the
+    setup wizard's Stage 9) can build the otpauth:// enrollment
+    payload and verify the enrollment proof without re-reading the
+    config or duplicating this creation logic. The returned dict holds
+    the TOTP secret and the password hash record: callers must not
+    persist it outside the signer boundary, print it, or store it in
+    a report, journal, or log.
+    """
     input_fn = input_fn or input
     getpass_fn = getpass_fn or getpass.getpass
     output_fn = output_fn or print
@@ -1823,6 +1832,7 @@ def init_signer(config_path: str | Path, key_path: str | Path, *,
         f"{totp_secret}"
     )
     output_fn("Next: `sealrun signer expect` to set the expected UTXO and payload.")
+    return config
 
 
 def set_expectation(config_path: str | Path, *, prev_txid: str, utxo_txid: str,

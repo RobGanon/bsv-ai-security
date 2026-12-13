@@ -8,10 +8,12 @@ journal archive. Drives cli.main(argv) in-process with canned input,
 like tests/test_setup_wizard.py.
 """
 
+import getpass
 import hashlib
 import json
 import os
 import stat
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +27,7 @@ from sealrun.core import (
     sign_manifest as core_sign_manifest,
 )
 from sealrun.launcher import launch as actual_launch
+from sealrun.signer_cli import load_config, totp_code
 from test_setup_wizard import (
     _run_elevated_launch_in_process,
     _set_environment,
@@ -80,6 +83,20 @@ def _set_stage8_responses(
     def answer(prompt):
         if prompt.startswith("Type the key ID back"):
             return type_back_answer()
+        if prompt == "Username: ":
+            # Stage 9 follows Stage 8: these tests exercise Stage 8, so
+            # Stage 9 runs on default credentials. Its own behaviour is
+            # covered in tests/test_setup_stage9.py.
+            return "stage8-tester"
+        if prompt.startswith("Enter the 6-digit code"):
+            # Prove enrollment with the live code from the config Stage 9
+            # just created.
+            config = load_config(Path("keys/signer-config.json"))
+            return totp_code(
+                config["totp"]["secret"],
+                time.time(),
+                digits=config["totp"].get("digits", 6),
+            )
         try:
             response = next(answers)
         except StopIteration:
@@ -123,6 +140,11 @@ def _set_stage8_responses(
         return response
 
     monkeypatch.setattr("builtins.input", answer)
+    # Stage 9 asks for the ceremony password through getpass (no echo);
+    # the same default credentials as the username above.
+    monkeypatch.setattr(
+        getpass, "getpass", lambda prompt: "stage8-test-password"
+    )
 
 
 def _demo_responses(artifact):

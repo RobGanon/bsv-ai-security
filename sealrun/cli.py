@@ -2205,7 +2205,11 @@ def _setup_stage9(report: dict, stop) -> int:
                 "Add it to your authenticator app with this payload (the "
                 "secret is shown here once; SealRun cannot show it again):"
             )
-        print(_stage9_otpauth_uri(username, secret, digits=digits))
+        # The otpauth URI carries the TOTP secret by design: the user
+        # must see it once to enroll the authenticator app — the same
+        # one-time display `signer init` performs. It is terminal output
+        # only, never written to the report, journal, or a log.
+        print(_stage9_otpauth_uri(username, secret, digits=digits))  # codeql[py/clear-text-logging-of-sensitive-information]: intentional one-time enrollment display; see comment above
         print(
             "Enter one code from your authenticator app to prove the "
             "enrollment. The code is checked, never stored, and the same "

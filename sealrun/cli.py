@@ -12,11 +12,13 @@ import subprocess
 import struct
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from datetime import datetime
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
+from urllib.parse import quote
 
 from .anchor import (
     AnchorSignatureVerifier,
@@ -306,6 +308,23 @@ _STAGE8_MANIFEST = Path("state/manifest.real.json")
 _STAGE8_SIGNED_MANIFEST = Path("state/manifest.real.signed.json")
 
 _STAGE8_KEY_ID_LENGTH = 16  # hex chars of SHA-256(public key) shown as the key ID
+
+# Stage 9 (guided anchoring flow): paths for the signer config and anchor
+# key. They live under keys/ next to Stage 8's real keypair, but they are
+# a separate pair: the signer config + anchor key belong to the anchor
+# signing ceremony, not to manifest signing, and the wizard never holds
+# the anchor key. The audit log path is derived by init_signer as
+# signer-audit.jsonl next to the config; the TOTP single-use state file
+# (totp-state.json) is created by the signer at first signing, not here.
+_STAGE9_SIGNER_CONFIG = Path("keys/signer-config.json")
+_STAGE9_SIGNER_KEY = Path("keys/anchor-private.wif")
+# Wizard-owned record that TOTP enrollment was proven for the config at
+# _STAGE9_SIGNER_CONFIG. It holds no secrets (config path, anchor
+# address, a boolean) and lives outside the ceremony config, so the
+# config stays byte-compatible with the manual `sealrun signer init`
+# path. A missing or mismatched record only ever means the proof runs
+# again; it can never skip the proof for a different config or address.
+_STAGE9_ENROLLMENT_MARKER = Path("keys/signer-enrollment.json")
 
 
 def _stage8_key_id(public_key: bytes) -> str:
@@ -1426,6 +1445,21 @@ def _setup_self_check_report(report: dict) -> None:
                 )
             )
 
+    stage9 = report.get("stage9")
+    if stage9 is not None and stage9.get("status") not in (None, "not run"):
+        status = str(stage9["status"]).upper()
+        detail = stage9.get("detail") or ""
+        proven = "yes" if stage9.get("enrollment_proven") else "no"
+        if stage9.get("anchor_address") is not None:
+            print(
+                f"Stage 9: {status} — {detail}; signer config "
+                f"{stage9.get('config_path')} "
+                f"({stage9.get('network')}); anchor address "
+                f"{stage9['anchor_address']}; TOTP enrollment proven: {proven}"
+            )
+        else:
+            print(f"Stage 9: {status} — {detail}; signer config NOT CREATED")
+
     print("Anchoring: NOT PERFORMED — it is not built yet")
     journal = report["journal"]
     path = journal["path"] if journal["path"] is not None else "not created"
@@ -1941,6 +1975,305 @@ def _setup_stage8(
     return 0
 
 
+def _stage9_otpauth_uri(username: str, secret: str, *, digits: int = 6) -> str:
+    """otpauth:// URI payload for the authenticator app.
+
+    The string an authenticator app ingests (the text form of the QR
+    payload the manual ceremony shows as a secret). Terminal text only:
+    no image/QR generation (stdlib only). The URI carries the TOTP
+    secret, so callers print it once for enrollment and never write it
+    to the report, the journal, or any log.
+    """
+    # ":" and "@" are valid in a URI path segment, so the conventional
+    # "SealRun:alice" label stays readable; anything else (spaces,
+    # slashes, ...) is percent-encoded.
+    label = quote(f"SealRun:{username}", safe=":@")
+    issuer = quote("SealRun", safe="")
+    return (
+        f"otpauth://totp/{label}?secret={secret}&issuer={issuer}"
+        f"&digits={digits}&period=30"
+    )
+
+
+def _stage9_enrollment_proven(
+    marker_path: Path, config_path: Path, anchor_address: str
+) -> bool:
+    """True if an earlier run already proved TOTP enrollment for this config.
+
+    Fail-closed in the safe direction: a missing, unreadable, or
+    mismatched record means the proof runs again — it never means the
+    proof is skipped for a different config or address.
+    """
+    try:
+        record = json.loads(marker_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(record, dict):
+        return False
+    return (
+        record.get("enrollment_proven") is True
+        and record.get("config") == str(config_path)
+        and record.get("anchor_address") == anchor_address
+    )
+
+
+def _setup_stage9(report: dict, stop) -> int:
+    """Stage 9 — anchor identity: signer config + TOTP enrollment proof.
+
+    Runs after Stage 8 completes, only when the user continued at the
+    fork. Creates the signer config and anchor key through the
+    ceremony's own ``init_signer`` (testnet only — Stage 10 owns the
+    network choice, so there is no mainnet config path in this slice),
+    shows the TOTP secret and the otpauth:// payload once for the
+    authenticator app, and requires one code from the app as proof of
+    enrollment before continuing. The proof is a stateless TOTP check:
+    it never records the code or its time-step as used, so the same
+    code may legitimately authorize the first signing later. The wizard
+    displays the anchor address and never retains the anchor key: it
+    never reads the key file, never prints the key/WIF, and never
+    stores the password or TOTP secret in the report or journal.
+    Resume: an existing config is reused (never regenerated or
+    overwritten, never re-prompts for username/password); a proven
+    enrollment is not asked again, but an unproven one still runs the
+    proof. Every stop is fail-closed.
+    """
+    # Lazy import, like main()'s signer dispatch: the signer is the
+    # ceremony's module, and the wizard only touches it from this stage.
+    from .signer_cli import SignerError, init_signer, load_config, totp_verify
+
+    report["current_stage"] = "Stage 9 — anchor identity (signer config)"
+    stage9 = report["stage9"]
+    stage9["status"] = "in progress"
+
+    def stop9(detail: str, code: int = 1) -> int:
+        stage9["status"] = "stopped"
+        stage9["detail"] = detail
+        return stop("Stage 9 — anchor identity (signer config)", detail, code)
+
+    _setup_progress_start(9, "Anchor identity")
+    print("\nStage 9 — Anchor identity (signer config)")
+    print(
+        "The anchor key is created inside the signing ceremony boundary. "
+        "The wizard prepares the signer config; it never signs anything "
+        "itself. The human approves each anchor with username, password, "
+        "and an authenticator-app code at signing time."
+    )
+    print(
+        "Stage 9 creates a testnet signer config. The network choice is "
+        "Stage 10, a later slice; there is no mainnet config path here."
+    )
+
+    config_path = _STAGE9_SIGNER_CONFIG
+    key_path = _STAGE9_SIGNER_KEY
+    marker_path = _STAGE9_ENROLLMENT_MARKER
+    stage9["config_path"] = config_path
+    stage9["key_path"] = key_path
+    # init_signer stores the key/log paths verbatim, and the signer
+    # resolves a relative key_file against the config's directory — so
+    # the wizard's relative paths ("keys/...") would resolve to
+    # "keys/keys/..." at signing time. Hand init_signer absolute paths
+    # so the config works with `sealrun signer sign` from any directory.
+    config_abs = config_path.resolve()
+    key_abs = key_path.resolve()
+    try:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(f"ERROR: cannot create signer directory: {exc}", file=sys.stderr)
+        return stop9(f"cannot create signer directory: {exc}")
+
+    config = None
+    if os.path.lexists(config_path):
+        stage9["config_status"] = "reused"
+        print(f"Existing signer config found: {config_path}")
+        if not os.path.lexists(key_path):
+            print(
+                "ERROR: signer config exists but the anchor key file is "
+                f"missing: {key_path}",
+                file=sys.stderr,
+            )
+            return stop9(f"signer key file is missing: {key_path}")
+        try:
+            config = load_config(config_path)
+        except SignerError as exc:
+            print(
+                f"ERROR: existing signer config is invalid: {exc}",
+                file=sys.stderr,
+            )
+            return stop9(f"existing signer config is invalid: {exc}")
+        print(
+            "Reusing existing signer config. No new key was generated and "
+            "no username or password was asked."
+        )
+    else:
+        if os.path.lexists(key_path):
+            print(
+                "ERROR: anchor key file already exists without a signer "
+                f"config: {key_path}. The wizard never deletes key "
+                "material: move it aside or remove it yourself, then "
+                "re-run setup.",
+                file=sys.stderr,
+            )
+            return stop9(
+                "anchor key file already exists without a signer config: "
+                f"{key_path}"
+            )
+        print(
+            "Create the signer identity: a username and password for the "
+            "signing ceremony, plus an authenticator-app enrollment."
+        )
+        try:
+            config = init_signer(config_abs, key_abs)
+        except (SignerError, EOFError, OSError) as exc:
+            print(
+                f"ERROR: signer config could not be created: {exc}",
+                file=sys.stderr,
+            )
+            return stop9(f"signer config could not be created: {exc}")
+        stage9["config_status"] = "newly created"
+
+    # The anchor key file is never read: its presence and permissions
+    # are checked from metadata only. A group/world-readable or
+    # symlinked key file stops the stage, the same rule the signer's
+    # own private-file reader enforces when it does read the key.
+    try:
+        key_stat = os.lstat(key_path)
+    except OSError as exc:
+        print(f"ERROR: cannot inspect anchor key file: {exc}", file=sys.stderr)
+        return stop9(f"cannot inspect anchor key file: {exc}")
+    if not stat.S_ISREG(key_stat.st_mode) or stat.S_ISLNK(key_stat.st_mode):
+        print(
+            f"ERROR: anchor key file is not a regular file: {key_path}",
+            file=sys.stderr,
+        )
+        return stop9(f"anchor key file is not a regular file: {key_path}")
+    if stat.S_IMODE(key_stat.st_mode) & 0o077:
+        print(
+            f"ERROR: anchor key file is group- or world-readable: {key_path}",
+            file=sys.stderr,
+        )
+        return stop9(f"anchor key file is group- or world-readable: {key_path}")
+
+    # From here on only the address, username, and network leave this
+    # function: the config dict (password hash record, TOTP secret) is
+    # dropped before the stage completes and is never stored in the
+    # report or journal. The TOTP secret below is a transient local
+    # used only to build the enrollment payload and verify the proof.
+    try:
+        anchor_address = config["anchor_address"]
+        username = config["username"]
+        network = config["network"]
+        secret = config["totp"]["secret"]
+        digits = config["totp"].get("digits", 6)
+    except (KeyError, TypeError, AttributeError) as exc:
+        print(
+            f"ERROR: signer config is missing expected fields: {exc}",
+            file=sys.stderr,
+        )
+        return stop9("signer config is missing expected fields")
+    if network != "testnet":
+        print(
+            f"ERROR: signer config is for network {network!r}; Stage 9 "
+            "creates testnet configs only.",
+            file=sys.stderr,
+        )
+        return stop9(f"signer config is for network {network!r}, not testnet")
+    stage9.update(
+        {
+            "anchor_address": anchor_address,
+            "username": username,
+            "network": network,
+        }
+    )
+    print(f"Anchor address ({network}): {anchor_address}")
+    print(f"Signer config: {config_path}")
+    print(f"Anchor key file: {key_path} (the wizard never reads it)")
+
+    # --- TOTP enrollment proof ---
+    if _stage9_enrollment_proven(marker_path, config_path, anchor_address):
+        stage9["enrollment_proven"] = True
+        print("TOTP enrollment was already proven on an earlier run.")
+    else:
+        if stage9["config_status"] == "newly created":
+            print(
+                "Add the TOTP secret to your authenticator app. The signer "
+                "setup above showed the secret once; the payload below "
+                "carries the same secret for your app:"
+            )
+        else:
+            print(
+                "TOTP enrollment was not proven yet for this signer config. "
+                "Add it to your authenticator app with this payload (the "
+                "secret is shown here once; SealRun cannot show it again):"
+            )
+        print(_stage9_otpauth_uri(username, secret, digits=digits))
+        print(
+            "Enter one code from your authenticator app to prove the "
+            "enrollment. The code is checked, never stored, and the same "
+            "code may still be used for the first signing."
+        )
+        attempts_left = 3
+        while True:
+            try:
+                code = input(
+                    "Enter the 6-digit code from your authenticator app: "
+                )
+            except EOFError:
+                return stop9("TOTP enrollment was not proven; no code was entered")
+            if totp_verify(secret, code, time.time(), digits=digits):
+                break
+            attempts_left -= 1
+            if attempts_left == 0:
+                print(
+                    "Setup stopped: the authenticator code was not accepted "
+                    "after 3 attempts.",
+                    file=sys.stderr,
+                )
+                return stop9("TOTP enrollment was not proven after 3 attempts")
+            print(
+                f"That code was not accepted. {attempts_left} attempt(s) left."
+            )
+        try:
+            _write_json(
+                marker_path,
+                {
+                    "config": str(config_path),
+                    "anchor_address": anchor_address,
+                    "enrollment_proven": True,
+                },
+            )
+        except (OSError, VerificationError) as exc:
+            print(
+                "ERROR: the enrollment proof succeeded but could not be "
+                f"recorded: {exc}",
+                file=sys.stderr,
+            )
+            return stop9(
+                "TOTP enrollment was proven but could not be recorded: "
+                f"{exc}"
+            )
+        stage9["enrollment_proven"] = True
+        print("TOTP enrollment proven.")
+
+    # Drop the secret-bearing references before completing: nothing
+    # secret survives Stage 9 in wizard memory, let alone in the
+    # report or journal.
+    secret = None
+    config = None
+    _setup_progress_done(
+        9,
+        "Anchor identity",
+        "signer config ready, TOTP enrollment proven, "
+        f"anchor address {anchor_address}",
+    )
+    stage9["status"] = "complete"
+    stage9["detail"] = (
+        "signer config "
+        + stage9["config_status"]
+        + ", TOTP enrollment proven"
+    )
+    return 0
+
+
 def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None) -> int:
     # A `~/...` key path arrives unexpanded: argparse's `type=Path` does
     # not expand `~`, so without this the wizard would treat it as a
@@ -2374,7 +2707,7 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     _setup_progress_done(
         7, "First verified launch", "verified artifacts read through their descriptors"
     )
-    return _setup_stage8(
+    stage8_result = _setup_stage8(
         args,
         report,
         stop,
@@ -2383,6 +2716,12 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
         child_uid=child_uid,
         child_gid=child_gid,
     )
+    if stage8_result != 0:
+        return stage8_result
+    if report["stage8"]["status"] != "complete":
+        # The user stopped at the fork: demo only. Stage 9 does not run.
+        return 0
+    return _setup_stage9(report, stop)
 
 
 def _setup(
@@ -2446,6 +2785,17 @@ def _setup(
             "journal": {"path": None, "status": "not created"},
             "demo_keys_archived": [],
         },
+        "stage9": {
+            "status": "not run",
+            "detail": "setup stopped before Stage 9",
+            "config_path": _STAGE9_SIGNER_CONFIG,
+            "key_path": _STAGE9_SIGNER_KEY,
+            "config_status": "not created",
+            "username": None,
+            "network": None,
+            "anchor_address": None,
+            "enrollment_proven": False,
+        },
         "journal": {"path": None, "status": "not created"},
     }
     try:
@@ -2480,6 +2830,10 @@ def _setup(
             if report["stage8"]["status"] == "in progress":
                 report["stage8"]["status"] = "stopped"
                 report["stage8"]["detail"] = detail
+        elif report["current_stage"] == "Stage 9 — anchor identity (signer config)":
+            if report["stage9"]["status"] == "in progress":
+                report["stage9"]["status"] = "stopped"
+                report["stage9"]["detail"] = detail
         elif report["current_stage"] == "Stage 5 — manual signing":
             report["signing"]["detail"] = (
                 f"failed ({detail}); the wizard did not sign"

@@ -3618,6 +3618,7 @@ def _run_anchor_flow(
         "start_seq": payload["start_seq"],
         "end_seq": payload["end_seq"],
         "release_seq": payload["release_seq"],
+        "prev_txid": payload["prev_txid"],
         "network": "testnet",
         "explorer_url": explorer_url,
     }

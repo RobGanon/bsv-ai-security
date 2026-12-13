@@ -776,14 +776,20 @@ def test_stage11_head_advanced_after_expect_refuses_stale(
     assert "broadcast failed" in output.err
     assert "Anchored:" not in output.out
     # The journal advanced (the extra event is there), but no anchor
-    # was claimed for it and the record stays pending.
+    # was claimed for it: nothing broadcast, and the anchor for the
+    # current head is still pending, so re-running retries it. The
+    # prepared record for the pre-advance head is superseded —
+    # pre-existing publisher behaviour (build_checkpoint supersedes a
+    # stale pending record when it creates the checkpoint for the
+    # advanced head).
     assert [event["event_type"] for event in _journal_events(tmp_path)][
         -1
     ] == "note"
     assert _anchor_events(tmp_path) == []
     records = _store_records(tmp_path)
     assert records
-    assert all(record["status"] == "pending" for record in records)
+    assert all(record["status"] != "broadcast" for record in records)
+    assert records[-1]["status"] == "pending"
 
 
 def test_stage11_mainnet_refuses(tmp_path):

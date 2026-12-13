@@ -16,7 +16,7 @@ import pytest
 
 import sealrun.broadcast as broadcast_module
 import sealrun.cli as cli
-from sealrun.core import record_manifest_acceptance
+from sealrun.core import append_audit_event, record_manifest_acceptance
 from sealrun.signer_cli import load_config, totp_code
 from test_setup_stage11 import (
     _FAUCET_TXID,
@@ -172,6 +172,14 @@ def test_anchor_command_repeat(tmp_path, monkeypatch, capsys):
     first_txid = _anchor_detail(tmp_path)["txid"]
     first_end = _anchor_detail(tmp_path)["end_seq"]
 
+    # New journal content since the first anchor: with the journal
+    # unchanged the last event is the anchor_broadcast event itself,
+    # so the second run would report already-anchored (decision D2,
+    # branch (b)) instead of anchoring again — a repeat needs
+    # something new to anchor, as the wizard resume provides. The
+    # note event below is that new content.
+    append_audit_event(fixtures["journal"], "note", "more work")
+
     # Second run: no --funding-txid — the funding UTXO is the first
     # anchor's change output, derived from the stored tx_hex.
     result, ctx = _run_anchor(
@@ -188,7 +196,9 @@ def test_anchor_command_repeat(tmp_path, monkeypatch, capsys):
     assert second_detail["txid"] != first_txid
     assert second_detail["prev_txid"] == first_txid
     assert second_detail["start_seq"] == first_end + 1
-    assert second_detail["end_seq"] == first_end + 1
+    # The second range covers the anchor event itself (first_end + 1)
+    # and the note event (first_end + 2).
+    assert second_detail["end_seq"] == first_end + 2
     records = _cmd_store_records(tmp_path)
     assert len(records) == 2
     assert records[1]["txid"] == second_detail["txid"]

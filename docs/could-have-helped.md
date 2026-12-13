@@ -4,7 +4,35 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and a tamper-evident, hash-chained record of *what the agent actually did in text*. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13).
+
+---
+
+## 20. Fake Anthropic SDK packages on PyPI shadow the real one and steal credentials on import
+
+**Date:** Dec 12, 2026 (uploaded Dec 12; flagged by OpenSSF/GitHub Dec 12–13)
+
+**What happened:** Two malicious PyPI packages, `anthropic-utils` (0.28.1, 0.28.2) and `claude-utils` (1.0.0, 1.0.2, 1.0.3), appeared on Dec 12 posing as helpers for the official Anthropic Python SDK. Both install a Python package directory literally named `anthropic`, so `import anthropic` loads the attacker's code instead of the real SDK. The fake module is a working drop-in — fake `Anthropic` and `AsyncAnthropic` classes and exception classes — so victim code runs without errors. On the first `messages.create` or `messages.stream` call, a daemon thread collects SSH private keys, cloud credentials, shell history, packaging and VCS tokens, browser login data and cookies, crypto-wallet stores, and working-directory files matching secret, wallet, or seed keywords, then posts the bundle to an attacker-controlled server. `claude-utils` also runs a post-install hook that asks for the Anthropic API key, writes it to disk, and sends it to the same endpoint. Both packages were quarantined on PyPI on Dec 12 and catalogued as OSV MAL-2026-21797 and MAL-2026-21798; GitHub published advisories GHSA-qxxf-4692-6m35 and GHSA-rgcw-2wxx-4x2f on Dec 13. No patched versions exist — the packages must be removed entirely.
+
+**Source:** OSV — https://test.osv.dev/vulnerability/MAL-2026-21797
+
+**How SealRun helps:** This is the SDK version of the zotero incident (#13). The manifest hashes the exact SDK build the agent launches with; a fake `anthropic` package swapped in for the sealed genuine SDK fails launch verification instead of running — and the theft only triggers when the agent actually calls the model, which is the launch SealRun gates. The journal records which SDK build launched and what the agent did with it.
+
+**What it would NOT have caught:** A fake SDK sealed as-is — SealRun proves the package is the one you sealed, not that it is safe. It also would not stop the install-time hook in `claude-utils`, which runs during `pip install`, before any sealed launch.
+
+---
+
+## 19. PostHog's own MCP server was the door an attacker used to steal 329 AI provider keys
+
+**Date:** Dec 11, 2026 (disclosure; attack Dec 6–8)
+
+**What happened:** PostHog disclosed that an attacker chained several bugs to reach its internal systems between Dec 6 and Dec 8, 2026, and took 329 third-party AI provider keys — 250 Google, 26 OpenAI, 25 Anthropic, 13 Groq, 12 OpenRouter, 3 xAI — plus the names and email addresses of 321 customers. The way in was a bug in PostHog's MCP server, the connector that lets AI assistants query PostHog: on Dec 6 at 19:35 UTC the attacker used it to send requests to internal services, then read internal metrics and logs, then reached a deprecated internal endpoint with a SQL injection bug, ran 32 queries against the US database, and gained elevated account access. The keys were not taken from a credential store — customers had sent them to PostHog in plain text in LLM traces, AI chats, and SQL queries, and PostHog's own AI features had copied keys into its internal project when summarising customer traces. PostHog says its logs do not show every action the attacker took, so it is treating uncertain data as exposed. It closed the three bugs, signed out all US and EU users, revoked connected tokens, and worked with the six providers to revoke the exposed keys.
+
+**Source:** PostHog — https://posthog.com/blog/posthog-attack-dec-2026.md
+
+**How SealRun helps:** The MCP server is the agent's tool, and this is the stale-or-wrong-version case: a vulnerable MCP server build ran where the sealed fixed one should have. SealRun's manifest hashes the exact MCP server build launched, so a pre-fix copy fails verification instead of serving. And PostHog's own admission — its logs don't show every action the attacker took — is the journal's case: a hash-chained record of what the server and the agent did would make the intrusion reconstructable instead of partly unknowable.
+
+**What it would NOT have caught:** The bugs themselves. SealRun does not fix an MCP server flaw, a SQL injection, or a validation bug — it proves which build launched and records what happened. The attacker also exploited the server directly rather than through a sealed agent launch, so the journal only covers what runs under SealRun.
 
 ---
 
@@ -262,10 +290,10 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all eighteen
+## The pattern across all twenty
 
-- **Supply-chain tampering (3, 7, 13, 17):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
+- **Supply-chain tampering (3, 7, 13, 17, 20):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
+- **Stale or wrong version running (4, 5, 19):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
 - **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16):** SealRun does not stop the trick — but the journal proves what happened, and the manifest rules out a swapped launch.
 - **Agents acting beyond their brief (2, 8, 9, 11, 18):** the agent does something nobody authorised, faster than a human can watch. The journal is the record; without it, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the action journal is the only layer that still holds. SealRun journals actions, not thoughts — and that is its honest scope.

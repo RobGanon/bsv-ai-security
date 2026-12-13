@@ -1735,10 +1735,25 @@ def sign_flow(config_path: str | Path, tx_hex: str, *,
     signed = sign_approved_tx(tx, info["unsigned_txid"], config, privkey,
                               expected_payload_hex=expected)
     signed_hex = signed.serialize().hex()
+    # Record the change output of the signed anchor, not just its txid:
+    # the next `signer expect` chains against it (the new recorded
+    # UTXO value must equal this change value when the UTXO is the
+    # previous anchor's output), so a deflated recorded value can no
+    # longer understate the real fee past the cap. The change output
+    # is the single non-OP_RETURN output; a one-output anchor (no
+    # change) records None.
+    change_value_sats = None
+    for out in signed.outputs:
+        if out.script and out.script[0] == 0x6A:
+            continue
+        change_value_sats = out.value
+        break
     _append_log(config, config_dir, {
         "decision": "signed", "txid": signed.txid(),
         "unsigned_txid": info["unsigned_txid"], "reason": "signed after approval",
         "expected_payload_source": expected_source,
+        "change_value_sats": change_value_sats,
+        "fee_sats": info["fee"],
     })
     output_fn(f"SIGNED_TX_HEX={signed_hex}")
     output_fn(f"Signed txid: {signed.txid()}")
@@ -1835,6 +1850,53 @@ def init_signer(config_path: str | Path, key_path: str | Path, *,
     return config
 
 
+def _last_signed_anchor(config: dict[str, Any], config_dir: Path) -> dict[str, Any] | None:
+    """Last ``signed`` entry in the signer audit log, if any.
+
+    Reads the log's raw bytes, verifies its hash chain and MACs with
+    :func:`_verify_audit_log_bytes`, and returns the last entry whose
+    ``decision`` is ``"signed"`` (its ``txid`` and, when recorded,
+    ``change_value_sats``). A missing or empty log is genesis: no
+    anchor has been signed yet, so there is nothing to chain against
+    and ``None`` is returned. A log that fails verification raises
+    :class:`SignerError` — a new expectation must not be recorded on
+    top of a tampered log.
+
+    Entries signed before the change value was recorded carry no
+    ``change_value_sats``: the caller still chains on the txid and
+    skips the value check for those entries.
+    """
+    log_path = _resolve(config.get("log_file", "signer-audit.jsonl"), config_dir)
+    if not os.path.lexists(log_path):
+        return None
+    raw = _read_log_bytes(log_path)
+    if not raw:
+        return None
+    verdict = _verify_audit_log_bytes(raw, config["totp"]["secret"])
+    if not verdict["verified"]:
+        where = (f"entry {verdict['first_bad_index']}"
+                 if verdict["first_bad_index"] is not None else "log")
+        raise SignerError(
+            "signer audit log failed verification "
+            f"({where}: {verdict['reason']}); refusing to record a new "
+            "expectation onto a tampered log — run "
+            "`sealrun signer verify-log` to locate the break"
+        )
+    last: dict[str, Any] | None = None
+    for line in raw.decode("utf-8").splitlines():
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        if isinstance(entry, dict) and entry.get("decision") == "signed":
+            last = entry
+    if last is None:
+        return None
+    return {
+        "txid": last.get("txid"),
+        "change_value_sats": last.get("change_value_sats"),
+    }
+
+
 def set_expectation(config_path: str | Path, *, prev_txid: str, utxo_txid: str,
                     utxo_vout: int, utxo_value: int,
                     expected_payload_hex: str | None = None) -> None:
@@ -1843,31 +1905,99 @@ def set_expectation(config_path: str | Path, *, prev_txid: str, utxo_txid: str,
     The expected payload is the full 84-byte anchor payload hex the
     human verified out-of-band (e.g. against the journal head); the
     signer compares the tx's OP_RETURN bytes to it exactly.
+
+    The expectation is chained to the last signed anchor in the audit
+    log: the new ``prev_txid`` must equal the last signed anchor's
+    txid, and when the new UTXO spends that anchor, its recorded value
+    must equal the anchor's recorded change value. The fee cap is
+    computed from the recorded UTXO value, so without this chain a
+    deflated recorded value would understate the real fee past the
+    cap. The first expectation for a fresh signer (no signed anchor
+    yet) has nothing to chain against and still relies on the human's
+    out-of-band value check. A payload whose embedded ``prev_txid``
+    disagrees with ``--prev-txid`` is refused here, at record time,
+    instead of failing later at signing. Every change is appended to
+    the audit log as an ``expectation_changed`` entry (old vs new
+    values) before the config is written; a failed audit write fails
+    the command.
     """
     config_path = Path(config_path)
     config = load_config(config_path)
-    config["expected_prev_txid"] = _require_hex64(prev_txid, "prev_txid")
-    config["expected_utxo"] = {
-        "txid": _require_hex64(utxo_txid, "utxo_txid"),
-        "vout": utxo_vout,
-        "value": utxo_value,
-    }
+    config_dir = config_path.parent
+    prev_txid = _require_hex64(prev_txid, "prev_txid")
+    utxo_txid = _require_hex64(utxo_txid, "utxo_txid")
     if not isinstance(utxo_vout, int) or isinstance(utxo_vout, bool) \
             or not 0 <= utxo_vout <= 0xFFFFFFFF:
         raise SignerError("utxo_vout must be a uint32")
     if not isinstance(utxo_value, int) or isinstance(utxo_value, bool) \
             or utxo_value < 0:
         raise SignerError("utxo_value must be a non-negative integer")
+    new_payload_hex = None
     if expected_payload_hex is not None:
         try:
             raw = bytes.fromhex(expected_payload_hex)
         except ValueError as exc:
             raise SignerError("expected payload is not hex") from exc
         try:
-            decode_anchor_payload(raw)
+            payload_fields = decode_anchor_payload(raw)
         except VerificationError as exc:
             raise SignerError(f"expected payload is not a valid anchor payload: {exc}") from exc
-        config["expected_payload_hex"] = expected_payload_hex.lower()
+        new_payload_hex = expected_payload_hex.lower()
+        # The payload carries its own prev_txid; it must agree with
+        # the --prev-txid recorded alongside it, or every subsequent
+        # signing is refused with a prev_txid mismatch.
+        if payload_fields["prev_txid"] != prev_txid:
+            raise SignerError(
+                "expected payload prev_txid "
+                f"{payload_fields['prev_txid']} does not match --prev-txid "
+                f"{prev_txid}"
+            )
+    # Chain the new expectation to the last signed anchor: the chain
+    # position (rule 4) is otherwise enforced only against values the
+    # human recorded, which is exactly the surface a deflated UTXO
+    # value attacks.
+    last = _last_signed_anchor(config, config_dir)
+    if last is not None and isinstance(last.get("txid"), str):
+        if prev_txid != last["txid"].lower():
+            raise SignerError(
+                "prev_txid must equal the last signed anchor's txid "
+                f"{last['txid']}: the anchor chain continues from the "
+                "anchor just signed, not from a re-pointed predecessor"
+            )
+        if utxo_txid == last["txid"].lower():
+            change = last.get("change_value_sats")
+            if isinstance(change, int) and not isinstance(change, bool):
+                if utxo_value != change:
+                    raise SignerError(
+                        f"utxo_value {utxo_value} does not match the "
+                        f"previous anchor's change output ({change} sats): "
+                        "the funding UTXO is the previous anchor's change, "
+                        "so its value is already on record"
+                    )
+    old_expectation = {
+        "prev_txid": config.get("expected_prev_txid"),
+        "utxo": config.get("expected_utxo"),
+        "payload_hex": config.get("expected_payload_hex"),
+    }
+    new_expectation = {
+        "prev_txid": prev_txid,
+        "utxo": {"txid": utxo_txid, "vout": utxo_vout, "value": utxo_value},
+        "payload_hex": new_payload_hex,
+    }
+    _append_log(config, config_dir, {
+        "decision": "expectation_changed",
+        "reason": "recorded expectation updated",
+        "old": old_expectation,
+        "new": new_expectation,
+    })
+    config["expected_prev_txid"] = prev_txid
+    config["expected_utxo"] = {
+        "txid": utxo_txid,
+        "vout": utxo_vout,
+        "value": utxo_value,
+    }
+    if new_payload_hex is not None:
+        config["expected_payload_hex"] = new_payload_hex
     _write_private_json(config_path, config)
 
 

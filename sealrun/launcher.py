@@ -1330,10 +1330,16 @@ _RECEIPT_BORDER = "+" + "-" * (_RECEIPT_WIDTH + 2) + "+"
 
 #: Footer wording for the launch receipt (approved with the design): what
 #: the receipt does and does not prove. It never claims an anchor.
+#: It also states the prompt/command boundary plainly: the manifest
+#: binds the listed artifacts only — the command and its arguments are
+#: fingerprinted in the v2 journal, never re-hashed or refused, and
+#: stdin is inherited and recorded nowhere.
 _RECEIPT_FOOTER = (
     "This receipt shows the launch was verified and ran. It does not prove "
     "the run was anchored, or that the artifacts are safe -- only that "
-    "these bytes matched this signed manifest."
+    "these bytes matched this signed manifest. The command and prompt are "
+    "not part of the verified manifest: they are fingerprinted in the "
+    "journal, never re-checked, and stdin is inherited and recorded nowhere."
 )
 
 

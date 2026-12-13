@@ -22,6 +22,50 @@ class PublishingConfigurationError(ValueError):
 MAINNET_CONFIRM_VALUE = "I_UNDERSTAND_MAINNET_RISK"
 
 
+def require_mainnet_confirmation(
+    environ: Mapping[str, str] | None = None,
+) -> None:
+    """Enforce the ``SEALRUN_BSV_MAINNET_CONFIRM`` guard on its own.
+
+    :func:`load_publishing_config` enforces this value as part of a
+    full publishing configuration, but the live broadcast path does
+    not load a publishing configuration (it takes its network and
+    endpoint from CLI flags), so the guard was dead code there: only
+    ``--confirm-mainnet`` was live. Call this from any path that can
+    spend mainnet funds, alongside the flag check, so the documented
+    two-guard system (env literal + flag) is actually enforced.
+    Raises :class:`PublishingConfigurationError` unless the variable
+    equals :data:`MAINNET_CONFIRM_VALUE` exactly.
+    """
+    env = os.environ if environ is None else environ
+    if env.get("SEALRUN_BSV_MAINNET_CONFIRM", "") != MAINNET_CONFIRM_VALUE:
+        raise PublishingConfigurationError(
+            "mainnet publishing requires explicit confirmation: set "
+            f"SEALRUN_BSV_MAINNET_CONFIRM={MAINNET_CONFIRM_VALUE}"
+        )
+
+
+def load_fee_cap(environ: Mapping[str, str] | None = None) -> int:
+    """Return the maximum fee in sats a direct broadcast may pay.
+
+    Reads ``SEALRUN_BSV_MAX_FEE_SAT`` (default 10,000, the same
+    default :func:`load_publishing_config` uses). A non-integer or
+    non-positive value is a configuration error. The publish
+    ``--broadcast`` path enforces this before any network call, so a
+    typo'd ``--fee-sats`` cannot burn funds with no backstop.
+    """
+    env = os.environ if environ is None else environ
+    try:
+        max_fee = int(env.get("SEALRUN_BSV_MAX_FEE_SAT", "10000"))
+    except (TypeError, ValueError) as exc:
+        raise PublishingConfigurationError(
+            "maximum fee must be an integer"
+        ) from exc
+    if max_fee < 1:
+        raise PublishingConfigurationError("maximum fee must be positive")
+    return max_fee
+
+
 @dataclass(frozen=True)
 class PublishingConfig:
     """Validated non-secret configuration for a publishing backend."""

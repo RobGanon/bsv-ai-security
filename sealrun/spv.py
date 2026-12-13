@@ -1231,6 +1231,23 @@ class BUMPVerifier:
                 reason=f"fetcher returned header for height {header.height}, "
                 f"expected {height}",
             )
+        # Bind the fetched header's claimed hash to its bytes, as the
+        # SPV path does: a header whose fields were edited after the
+        # hash was copied from the real block must not pass here while
+        # the SPV path would catch it, and the reported blockhash must
+        # be a verified string, not an unverified claim.
+        try:
+            recomputed = header_hash(header.to_bytes())
+        except (ValueError, TypeError, AttributeError, struct.error, OverflowError) as exc:
+            return InclusionResult(
+                False, txid, blockheight=height,
+                reason=f"malformed header data: {exc}",
+            )
+        if recomputed != header.hash:
+            return InclusionResult(
+                False, txid, blockheight=height, blockhash=header.hash,
+                reason="fetched header hash does not match its bytes",
+            )
         if not verify_bump_proof(txid, bump, header.merkle_root):
             return InclusionResult(
                 False, txid, blockheight=height, blockhash=header.hash,

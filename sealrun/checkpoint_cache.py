@@ -42,7 +42,17 @@ Rollback limits, stated plainly: the reader refuses a cache whose
 decreases, so an *appended* older checkpoint is detected. Truncating the
 file back to an older, internally valid prefix cannot be detected here
 without an external trusted high-water mark; that residual limitation is
-inherent to a local cache.
+inherent to a local cache. The coordinated case is worse than a
+cache-only truncation and needs no reset to checkpoint 0: truncate the
+journal to an earlier anchored prefix *and* the cache to that prefix's
+record, and both files stay internally valid — the launch accepts the
+older release the pre-truncation checkpoint would have refused, and
+new events fork history silently after the truncated prefix. The
+remedy is the external high-water mark (re-run bootstrap / compare
+against the on-chain anchor chain) before trusting a local checkpoint
+after any suspected rewrite. The checkpoint is a minimum floor, not
+an adoption gate: launch never requires the launched manifest to have
+been accepted.
 """
 
 from __future__ import annotations

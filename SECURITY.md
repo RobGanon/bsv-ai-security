@@ -1,1 +1,86 @@
-IyBTZWN1cml0eSBQb2xpY3kKCiMjIFN1cHBvcnRlZCB2ZXJzaW9ucwoKVGhpcyBwcm9qZWN0IGlzIHByZS0xLjAuIEEgcmVzZWFyY2ggcHJldmlldyBpcyB0YWdnZWQKYHYwLjYuMGAuIFNlY3VyaXR5IGZpeGVzIGxhbmQgb24gYG1haW5gLCBhbmQgb25seSB0aGUKY3VycmVudCBgbWFpbmAgYnJhbmNoIGlzIHN1cHBvcnRlZC4gSWYgeW91IGFyZSB0ZXN0aW5nIHRoZSBwcm9qZWN0LApwbGVhc2UgdGVzdCBhZ2FpbnN0IHRoZSBsYXRlc3QgYG1haW5gLgoKIyMgUmVwb3J0aW5nIGEgdnVsbmVyYWJpbGl0eQoKKipQbGVhc2UgZG8gbm90IG9wZW4gYSBwdWJsaWMgaXNzdWUgZm9yIGEgc2VjdXJpdHkgdnVsbmVyYWJpbGl0eS4qKgpQdWJsaWMgaXNzdWVzIGFyZSBmb3IgYnVncyBhbmQgcmV2aWV3IGRpc2N1c3Npb24gdGhhdCBhcmUgbm90CnNlY3VyaXR5LXNlbnNpdGl2ZS4KClVzZSBHaXRIdWIncyBwcml2YXRlIHZ1bG5lcmFiaWxpdHkgcmVwb3J0aW5nIGluc3RlYWQ6CltSZXBvcnQgYSB2dWxuZXJhYmlsaXR5XShodHRwczovL2dpdGh1Yi5jb20vUm9iR2Fub24vYnN2LWFpLXNlY3VyaXR5L3NlY3VyaXR5L2Fkdmlzb3JpZXMvbmV3KS4KT25seSB0aGUgbWFpbnRhaW5lciBzZWVzIHRoZSByZXBvcnQsIGFuZCB3ZSBjYW4gd29yayBvbiBhIGZpeCBiZWZvcmUKYW55dGhpbmcgaXMgcHVibGljLgoKQSB1c2VmdWwgcmVwb3J0IGluY2x1ZGVzOgoKLSB0aGUgY29tbWl0IGhhc2ggeW91IHRlc3RlZCAoYGdpdCByZXYtcGFyc2UgSEVBRGApCi0gdGhlIGFmZmVjdGVkIGNvbXBvbmVudCAodmVyaWZpZXIsIGxhdW5jaGVyLCBzaWduZXIsIHB1Ymxpc2hlciwKICBTUFYvQkVFRiB2ZXJpZmljYXRpb24sIGtleSBoYW5kbGluZykKLSB3aGF0IHlvdSBkaWQsIHN0ZXAgYnkgc3RlcCwgYW5kIHdoYXQgaGFwcGVuZWQKLSB3aGF0IHlvdSBleHBlY3RlZCB0byBoYXBwZW4gaW5zdGVhZAotIHRoZSBpbXBhY3QgYXMgeW91IHNlZSBpdCDigJQgd2hhdCBhbiBhdHRhY2tlciBnYWlucyBpZiB5b3UgYXJlIHJpZ2h0CgojIyBSZXBvcnRpbmcgb3RoZXIgdGVzdGluZyBmZWVkYmFjawoKQW55b25lIGNhbiBoZWxwIOKAlCBubyBpbnZpdGUgbmVlZGVkLiBSZXBvcnQgYnVncywgaW5zdGFsbCBwcm9ibGVtcywKdW5jbGVhciBkb2NzLCBVWCBmcmljdGlvbiwgYW5kIGZlYXR1cmUgcmVxdWVzdHMgYXMgcHVibGljIGlzc3VlcwpvbiB0aGUgcmVwbzoKW0lzc3Vlc10oaHR0cHM6Ly9naXRodWIuY29tL1JvYkdhbm9uL2Jzdi1haS1zZWN1cml0eS9pc3N1ZXMpLgoKSWYgeW91IGFyZSB1bnN1cmUgd2hldGhlciBzb21ldGhpbmcgaXMgc2VjdXJpdHktc2Vuc2l0aXZlLCByZXBvcnQKaXQgcHJpdmF0ZWx5IHZpYSBwcml2YXRlIHZ1bG5lcmFiaWxpdHkgcmVwb3J0aW5nIGFib3ZlIGZpcnN0LCBub3QKYXMgYSBwdWJsaWMgaXNzdWUuCgojIyBXaGF0IHRvIGV4cGVjdAoKLSBBbGwgcmVwb3J0cyDigJQgc2VjdXJpdHkgYW5kIGdlbmVyYWwgdGVzdGluZyBmZWVkYmFjayDigJQgYXJlCiAgaGFuZGxlZCBiZXN0LWVmZm9ydCwgd2l0aCBubyBwcm9taXNlZCByZXNwb25zZSB0aW1lLgotIElmIGEgc2VjdXJpdHkgcmVwb3J0IGNoZWNrcyBvdXQsIGEgZml4IG9uIGBtYWluYCwgcmVncmVzc2lvbgogIHRlc3RzIHRoYXQgZmFpbCB3aXRob3V0IGl0LCBhbmQgY3JlZGl0IHVuZGVyIHRoZSBjcmVkaXQgcG9saWN5CiAgYmVsb3cgKHVubGVzcyB5b3Ugd291bGQgcmF0aGVyIHN0YXkgYW5vbnltb3VzKS4KLSBDb29yZGluYXRlZCBkaXNjbG9zdXJlOiB0aGUgZGV0YWlscyBnbyBwdWJsaWMgb25jZSBhIGZpeCBpcwogIG1lcmdlZCwgb3Igc29vbmVyIGlmIHdlIGFncmVlIG9uIGl0IHRvZ2V0aGVyLgoKSWYgeW91ciByZXZpZXcgZm91bmQgbm90aGluZywgdGhhdCBpcyBzdGlsbCB3b3J0aCBoZWFyaW5nIGFib3V0IOKAlCBhCnNob3J0IG5vdGUgc2F5aW5nIHdoYXQgeW91IGNoZWNrZWQgYW5kIHRoYXQgaXQgaGVsZCB1cCBoZWxwcyB0aGUKcHJvamVjdCBhbG1vc3QgYXMgbXVjaCBhcyBhIGZpbmRpbmcuIFNlbmQgdGhhdCBub3RlIGFzIGEgcHVibGljCmlzc3VlLgoKIyMgQ3JlZGl0CgpDcmVkaXQgaXMgYXR0cmlidXRpb24gb25seSDigJQgbm90IHBheW1lbnQsIGVtcGxveW1lbnQsIG9yCmVuZG9yc2VtZW50LiBTZWUgdGhlIGZ1bGwgY3JlZGl0IHBvbGljeSBpbgpbZG9jcy9mZWVkYmFjay1hbmQtY3JlZGl0LXBvbGljeS5tZF0oZG9jcy9mZWVkYmFjay1hbmQtY3JlZGl0LXBvbGljeS5tZCkuCkluIHNob3J0OiBhIHZlcmlmaWVkIGNvbnRyaWJ1dGlvbiBlYXJucyBhIGxpc3Rpbmcgb25seSB3aXRoIHRoZQpjb250cmlidXRvcidzIGFwcHJvdmFsLCB1c2luZyB0aGUgbmFtZS9oYW5kbGUgdGhleSBjaG9vc2UsIGFuZAphcHByb3ZhbCBpcyBwZXIgdmVudWUuIE5vIG9uZSBhZGRzIHRoZW1zZWx2ZXMgdG8gdGhlIGxpc3QuIFRoZQptYWludGFpbmVyIG1heSBhbWVuZCBvciByZW1vdmUgYW4gZW50cnkgZm9yIGEgZmFsc2Ugb3IKbWlzYXR0cmlidXRlZCBjb250cmlidXRpb24sIGdhbWluZywgbWlzdXNlIG9mIHRoZSBsaXN0aW5nLAp3aXRoZHJhd24gYXBwcm92YWwsIG9yIGEgcGxhaW4gZXJyb3I7IHJlbW92YWwgcmVhc29ucyBhcmUgcmVjb3JkZWQKcHJpdmF0ZWx5LCBub3QgYWlyZWQgcHVibGljbHkuCgojIyBTY29wZQoKSW4gc2NvcGU6IGFueXRoaW5nIHRoYXQgYnJlYWtzIGEgZ3VhcmFudGVlIHRoaXMgcHJvamVjdCBtYWtlcyBpbiBpdHMKUkVBRE1FIG9yIFJFVklFVy5tZCDigJQgZm9yIGV4YW1wbGUsIGEgdmVyaWZpY2F0aW9uIGJ5cGFzcywgYSBmb3JnZWQgb3IKbXV0YXRlZCBhcnRpZmFjdCBwYXNzaW5nIHZlcmlmaWNhdGlvbiwgYSBnYXAgaW4gdGhlIGpvdXJuYWwgb3IgYW5jaG9yCmNoYWluLCBhIHNpZ25lciBydWxlIHRoYXQgY2FuIGJlIHRhbGtlZCBhcm91bmQsIG9yIHByaXZhdGUga2V5IG1hdGVyaWFsCmJlaW5nIHJlYWQsIHdyaXR0ZW4sIG9yIGV4cG9zZWQgdW5zYWZlbHkuCgpPdXQgb2Ygc2NvcGU6IHRoZSBsaW1pdGF0aW9ucyBhbHJlYWR5IGRvY3VtZW50ZWQgaW4gUkVWSUVXLm1kLiBUaG9zZSBhcmUKa25vd24gYW5kIHN0YXRlZCBvbiBwdXJwb3NlIOKAlCBmb3IgZXhhbXBsZSwgQkVFRiB2ZXJpZmljYXRpb24gZG9lcyBub3QKZXZhbHVhdGUgc2NyaXB0cywgYW5kIHRoZSBqb3VybmFsIHByb3ZlcyBhIHJlY29yZCB3YXMgbm90IGFsdGVyZWQsIG5vdAp0aGF0IHdoYXQgd2FzIHJlY29yZGVkIGlzIHRydWUuCgojIyBUZXN0aW5nIHNhZmVseQoKVGVzdCBhZ2FpbnN0IHRoZSBUZXJhdGVzdG5ldCAoVFROKSBkZW1vIHNldHVwIGRlc2NyaWJlZCBpbiB0aGUgZG9jcyDigJQKaXQgdXNlcyBwbGF5IG1vbmV5IG9ubHkuIFBsZWFzZSBkbyBub3QgdGVzdCBhZ2FpbnN0IG1haW5uZXQsIGFuZCBkbyBub3QKdXNlIHJlYWwgZnVuZHMgb3IgcmVhbCBrZXlzIGluIGEgdGVzdCByZXBvcnQuCg==
+# Security Policy
+
+## Supported versions
+
+This project is pre-1.0. A research preview is tagged
+`v0.6.0`. Security fixes land on `main`, and only the
+current `main` branch is supported. If you are testing the project,
+please test against the latest `main`.
+
+## Reporting a vulnerability
+
+**Please do not open a public issue for a security vulnerability.**
+Public issues are for bugs and review discussion that are not
+security-sensitive.
+
+Use GitHub's private vulnerability reporting instead:
+[Report a vulnerability](https://github.com/RobGanon/bsv-ai-security/security/advisories/new).
+Only the maintainer sees the report, and we can work on a fix before
+anything is public.
+
+A useful report includes:
+
+- the commit hash you tested (`git rev-parse HEAD`)
+- the affected component (verifier, launcher, signer, publisher,
+  SPV/BEEF verification, key handling)
+- what you did, step by step, and what happened
+- what you expected to happen instead
+- the impact as you see it — what an attacker gains if you are right
+
+## Reporting other testing feedback
+
+Anyone can help — no invite needed. Report bugs, install problems,
+unclear docs, UX friction, and feature requests as public issues
+on the repo:
+[Issues](https://github.com/RobGanon/bsv-ai-security/issues).
+
+If you are unsure whether something is security-sensitive, report
+it privately via private vulnerability reporting above first, not
+as a public issue.
+
+## What to expect
+
+- All reports — security and general testing feedback — are
+  handled best-effort, with no promised response time.
+- If a security report checks out, a fix on `main`, regression
+  tests that fail without it, and credit under the credit policy
+  below (unless you would rather stay anonymous).
+- Coordinated disclosure: the details go public once a fix is
+  merged, or sooner if we agree on it together.
+
+If your review found nothing, that is still worth hearing about — a
+short note saying what you checked and that it held up helps the
+project almost as much as a finding. Send that note as a public
+issue.
+
+## Credit
+
+Credit is attribution only — not payment, employment, or
+endorsement. See the full credit policy in
+[docs/feedback-and-credit-policy.md](docs/feedback-and-credit-policy.md).
+In short: a verified contribution earns a listing only with the
+contributor's approval, using the name/handle they choose, and
+approval is per venue. No one adds themselves to the list. The
+maintainer may amend or remove an entry for a false or
+misattributed contribution, gaming, misuse of the listing,
+withdrawn approval, or a plain error; removal reasons are recorded
+privately, not aired publicly.
+
+## Scope
+
+In scope: anything that breaks a guarantee this project makes in its
+README or REVIEW.md — for example, a verification bypass, a forged or
+mutated artifact passing verification, a gap in the journal or anchor
+chain, a signer rule that can be talked around, or private key material
+being read, written, or exposed unsafely.
+
+Out of scope: the limitations already documented in REVIEW.md. Those are
+known and stated on purpose — for example, BEEF verification does not
+evaluate scripts, and the journal proves a record was not altered, not
+that what was recorded is true.
+
+## Testing safely
+
+Test against the Teratestnet (TTN) demo setup described in the docs —
+it uses play money only. Please do not test against mainnet, and do not
+use real funds or real keys in a test report.

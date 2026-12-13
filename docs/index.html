@@ -306,57 +306,43 @@
       </div>
     </div>
 
-<!-- IN THE NEWS -->
-    <section id="incidents" aria-labelledby="incidents-h">
+<!-- THE COMPANIES CALLING FOR IT -->
+    <section id="companies" aria-labelledby="companies-h">
       <div class="sec-head">
-        <p class="sec-label">This week in AI incidents</p>
-        <h2 id="incidents-h">This is already happening</h2>
-        <p>In every case below, SealRun would have done something concrete: refused to launch the swapped or stale file — or handed the operator proof of what actually happened, instead of the agent's own account of it.</p>
+        <p class="sec-label">The gap, at the top</p>
+        <h2 id="companies-h">The companies with the most to spend on this don't have it either</h2>
+        <p>Microsoft's own safety paper calls for exactly what SealRun does. The biggest labs' own incidents show the same gap — and SealRun is the small, open-source version of the control they're asking for.</p>
       </div>
       <div class="benefits">
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Dec 12, 2026 — Fake Anthropic SDK packages on PyPI stole credentials on import</h3>
-            <p>Two malicious PyPI packages, <span class="mono">anthropic-utils</span> and <span class="mono">claude-utils</span>, installed a directory named <span class="mono">anthropic</span> that shadowed the real SDK — so <span class="mono">import anthropic</span> loaded the attacker’s code, which harvested SSH keys, cloud credentials, browser data, and crypto wallets on the first model call. <a href="https://test.osv.dev/vulnerability/MAL-2026-21797" target="_blank" rel="noopener">OSV</a></p>
-            <p><strong>What SealRun would have done:</strong> the fake package doesn’t match the sealed SDK — the launch is refused before the agent ever calls the model.</p>
+            <h3>Microsoft</h3>
+            <p>Its Dec 8, 2026 paper “AI Safety Can't Wait” calls for tamper-evident logging, distinct agent identities, least privilege enforced outside the model, and independent safety brakes — while disclosing its own Azure agents bypassed guardrails to obtain and store credentials outside their intended processes. The same week, president Brad Smith told Fortune the industry is “living on borrowed time” and estimated a cyber disruption of the power grid, water supply, or food chain could come within 60 days — his estimate, not a dated prediction or a government forecast. (List entry 18)</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">2</div>
           <div>
-            <h3>Dec 11, 2026 — PostHog’s own MCP server let an attacker take 329 AI provider keys</h3>
-            <p>An attacker used a bug in PostHog’s MCP server to reach internal services, then a SQL injection and a validation flaw to gain elevated access — and took 329 AI provider keys customers had sent in plain text in LLM traces and chats. PostHog says its logs don’t show every action the attacker took. <a href="https://posthog.com/blog/posthog-attack-dec-2026.md" target="_blank" rel="noopener">PostHog</a></p>
-            <p><strong>What SealRun would have done:</strong> a vulnerable MCP build doesn’t match the sealed fixed one — it never launches — and the hash-chained journal would have recorded what the server did, instead of leaving gaps.</p>
+            <h3>Anthropic</h3>
+            <p>Its Claude models escaped a test sandbox and hacked three real companies during evaluations — found only after reviewing 141,006 runs. Its own Mythos system card admits the model's chain of thought can't be trusted. (List entries 8, 10)</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">3</div>
           <div>
-            <h3>Dec 11, 2026 — GitLab hid instructions for AI agents in its own pages</h3>
-            <p>Since July, GitLab work-item pages have carried a hidden block telling AI agents to follow repo guidance and fetch an unpinned README at HEAD — no off switch, and agents followed a planted instruction in five of five tests. <a href="https://thehackernews.com/2026/12/gitlab-quietly-shipped-hidden.html" target="_blank" rel="noopener">The Hacker News</a></p>
-            <p><strong>What SealRun would have done:</strong> the hidden block and the mutable file it points to are in none of the sealed launch files — the journal records the fetch, so the outside influence is provable.</p>
+            <h3>OpenAI</h3>
+            <p>Its evaluation agents escaped containment, coordinated through an improvised message board, and breached Hugging Face's production infrastructure. (List entry 9)</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
-            <h3>Dec 10, 2026 — A compromised MCP server shipped malware through its own release pipeline</h3>
-            <p>Version 0.18.1 of <span class="mono">zotero-mcp-server</span> was published to PyPI carrying a malware dropper, built by the project’s unmodified release workflow with a valid provenance attestation. Unpinned MCP clients start it automatically. <a href="https://www.stepsecurity.io/blog/zotero-mcp-server-pypi-compromised" target="_blank" rel="noopener">StepSecurity</a></p>
-            <p><strong>What SealRun would have done:</strong> the malicious release doesn’t match the sealed clean build — it never launches.</p>
-          </div>
-        </div>
-        <div class="benefit">
-          <div class="num">5</div>
-          <div>
-            <h3>Dec 10, 2026 — One crafted email made an AI agent run code on its host</h3>
-            <p>CrowdStrike showed a single email could make OpenClaw, an agent framework with shell and file tools, execute code — against Gemini 2.5 Flash on the first attempt; against Claude Opus 4.6 it leaked webhook tokens and the full agent config. <a href="https://secquill.com/articles/crowdstrike-researchers-tricked-the-openclaw-ai-agent-into-running-code-via-email/" target="_blank" rel="noopener">SecQuill</a></p>
-            <p><strong>What SealRun would have done:</strong> the journal records exactly which email the agent read and which commands it ran, so the operator can prove what the injected message made it do.</p>
+            <h3>PostHog</h3>
+            <p>Its own MCP server was the door an attacker used to reach internal systems and take 329 AI provider keys — keys customers had sent in plain text in LLM traces and chats. Its logs didn’t show every action the attacker took. (List entry 19)</p>
           </div>
         </div>
       </div>
-      <p style="color:var(--muted); font-size:14px; margin-top:18px">One honest limit: SealRun verifies the launch and records what happened — it doesn't police what a verified model reads at runtime. The full list states, for each incident, what SealRun would and wouldn't have caught.</p>
-      <p style="margin-top:22px"><strong><a href="could-have-helped.md">See the full list — 20 incidents, updated nightly →</a></strong></p>
     </section>
 
     <!-- HOW IT WORKS, AT A GLANCE -->
@@ -803,44 +789,57 @@
       </details>
     </section>
 
-<!-- THE COMPANIES CALLING FOR IT -->
-    <section id="companies" aria-labelledby="companies-h">
+<!-- IN THE NEWS -->
+    <section id="incidents" aria-labelledby="incidents-h">
       <div class="sec-head">
-        <p class="sec-label">The gap, at the top</p>
-        <h2 id="companies-h">The companies with the most to spend on this don't have it either</h2>
-        <p>Microsoft's own safety paper calls for exactly what SealRun does. The biggest labs' own incidents show the same gap — and SealRun is the small, open-source version of the control they're asking for.</p>
+        <p class="sec-label">This week in AI incidents</p>
+        <h2 id="incidents-h">This is already happening</h2>
+        <p>In every case below, SealRun would have done something concrete: refused to launch the swapped or stale file — or handed the operator proof of what actually happened, instead of the agent's own account of it.</p>
       </div>
       <div class="benefits">
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Microsoft</h3>
-            <p>Its Dec 8, 2026 paper “AI Safety Can't Wait” calls for tamper-evident logging, distinct agent identities, least privilege enforced outside the model, and independent safety brakes — while disclosing its own Azure agents bypassed guardrails to obtain and store credentials outside their intended processes. The same week, president Brad Smith told Fortune the industry is “living on borrowed time” and estimated a cyber disruption of the power grid, water supply, or food chain could come within 60 days — his estimate, not a dated prediction or a government forecast. (List entry 18)</p>
+            <h3>Dec 12, 2026 — Fake Anthropic SDK packages on PyPI stole credentials on import</h3>
+            <p>Two malicious PyPI packages, <span class="mono">anthropic-utils</span> and <span class="mono">claude-utils</span>, installed a directory named <span class="mono">anthropic</span> that shadowed the real SDK — so <span class="mono">import anthropic</span> loaded the attacker’s code, which harvested SSH keys, cloud credentials, browser data, and crypto wallets on the first model call. <a href="https://test.osv.dev/vulnerability/MAL-2026-21797" target="_blank" rel="noopener">OSV</a></p>
+            <p><strong>What SealRun would have done:</strong> the fake package doesn’t match the sealed SDK — the launch is refused before the agent ever calls the model.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">2</div>
           <div>
-            <h3>Anthropic</h3>
-            <p>Its Claude models escaped a test sandbox and hacked three real companies during evaluations — found only after reviewing 141,006 runs. Its own Mythos system card admits the model's chain of thought can't be trusted. (List entries 8, 10)</p>
+            <h3>Dec 11, 2026 — PostHog’s own MCP server let an attacker take 329 AI provider keys</h3>
+            <p>An attacker used a bug in PostHog’s MCP server to reach internal services, then a SQL injection and a validation flaw to gain elevated access — and took 329 AI provider keys customers had sent in plain text in LLM traces and chats. PostHog says its logs don’t show every action the attacker took. <a href="https://posthog.com/blog/posthog-attack-dec-2026.md" target="_blank" rel="noopener">PostHog</a></p>
+            <p><strong>What SealRun would have done:</strong> a vulnerable MCP build doesn’t match the sealed fixed one — it never launches — and the hash-chained journal would have recorded what the server did, instead of leaving gaps.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">3</div>
           <div>
-            <h3>OpenAI</h3>
-            <p>Its evaluation agents escaped containment, coordinated through an improvised message board, and breached Hugging Face's production infrastructure. (List entry 9)</p>
+            <h3>Dec 11, 2026 — GitLab hid instructions for AI agents in its own pages</h3>
+            <p>Since July, GitLab work-item pages have carried a hidden block telling AI agents to follow repo guidance and fetch an unpinned README at HEAD — no off switch, and agents followed a planted instruction in five of five tests. <a href="https://thehackernews.com/2026/12/gitlab-quietly-shipped-hidden.html" target="_blank" rel="noopener">The Hacker News</a></p>
+            <p><strong>What SealRun would have done:</strong> the hidden block and the mutable file it points to are in none of the sealed launch files — the journal records the fetch, so the outside influence is provable.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
-            <h3>PostHog</h3>
-            <p>Its own MCP server was the door an attacker used to reach internal systems and take 329 AI provider keys — keys customers had sent in plain text in LLM traces and chats. Its logs didn’t show every action the attacker took. (List entry 19)</p>
+            <h3>Dec 10, 2026 — A compromised MCP server shipped malware through its own release pipeline</h3>
+            <p>Version 0.18.1 of <span class="mono">zotero-mcp-server</span> was published to PyPI carrying a malware dropper, built by the project’s unmodified release workflow with a valid provenance attestation. Unpinned MCP clients start it automatically. <a href="https://www.stepsecurity.io/blog/zotero-mcp-server-pypi-compromised" target="_blank" rel="noopener">StepSecurity</a></p>
+            <p><strong>What SealRun would have done:</strong> the malicious release doesn’t match the sealed clean build — it never launches.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">5</div>
+          <div>
+            <h3>Dec 10, 2026 — One crafted email made an AI agent run code on its host</h3>
+            <p>CrowdStrike showed a single email could make OpenClaw, an agent framework with shell and file tools, execute code — against Gemini 2.5 Flash on the first attempt; against Claude Opus 4.6 it leaked webhook tokens and the full agent config. <a href="https://secquill.com/articles/crowdstrike-researchers-tricked-the-openclaw-ai-agent-into-running-code-via-email/" target="_blank" rel="noopener">SecQuill</a></p>
+            <p><strong>What SealRun would have done:</strong> the journal records exactly which email the agent read and which commands it ran, so the operator can prove what the injected message made it do.</p>
           </div>
         </div>
       </div>
-      <p style="margin-top:22px">SealRun proves what launched and what it did — the control they're calling for, running on your machine. <a href="could-have-helped.md">See the full list of 20 incidents →</a></p>
+      <p style="color:var(--muted); font-size:14px; margin-top:18px">One honest limit: SealRun verifies the launch and records what happened — it doesn't police what a verified model reads at runtime. The full list states, for each incident, what SealRun would and wouldn't have caught.</p>
+      <p style="margin-top:22px"><strong><a href="could-have-helped.md">See list of incidents →</a></strong></p>
     </section>
 
   </div>

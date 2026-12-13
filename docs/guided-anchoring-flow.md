@@ -45,8 +45,10 @@ Choosing stop ends exactly as today. Choosing continue runs stages 8–12:
 
 ### Stage 8 — Real manifest signing key
 - Generate a fresh keypair on this machine (same `keygen` path the manual
-  flow uses). Show the public key fingerprint; user confirms they have
-  recorded the backup location.
+  flow uses). Show the key ID (first 16 characters of SHA-256 of the
+  public key); the user types the key ID back to prove they recorded the
+  backup (three attempts, then the stage stops fail-closed). The private
+  key itself is never typed back.
 - Re-seal: create and sign a real manifest for the same artifacts the demo
   used (user can adjust the artifact list first).
 - Verify + first real launch, same mandatory-verify pattern as stage 6/7.
@@ -82,7 +84,7 @@ Choosing stop ends exactly as today. Choosing continue runs stages 8–12:
   (TTN explorer on testnet).
 
 ### Stage 12 — Done, and what happens next
-- Summary screen: real key fingerprint, anchor address, network, first
+- Summary screen: real key ID, anchor address, network, first
   anchor txid, where things live on disk.
 - Explain the ongoing rhythm in one screen: launch through SealRun as
   usual; anchor again whenever they want the journal head pinned (command
@@ -127,7 +129,12 @@ AI review pass before Rob merges, per standing process.
 ## Open questions for Rob
 
 1. Command name for repeat anchoring: `sealrun anchor` or something else?
-2. Stage 8 backup: is showing the fingerprint + backup location enough, or
-   do you want a forced "type it back" confirmation?
+2. ~~Stage 8 backup: is showing the key ID + backup location enough, or
+   do you want a forced "type it back" confirmation?~~ **Answered Dec 12,
+   2026: forced type-it-back.** The user types the key ID (first 16
+   characters of SHA-256 of the public key) back to prove they recorded
+   the backup; the private key itself is never typed back. "Fingerprint"
+   is dropped from user-facing copy (it reads as biometric) in favour of
+   "key ID".
 3. Mainnet suggested funding amount: enough for ~20 anchors (~10,000 sats)
    or a rounder number?

@@ -253,6 +253,12 @@ def _set_responses(
         except StopIteration:
             if prompt.startswith("Run the first verified launch"):
                 response = "yes"
+            elif prompt == "Choose [1/2]: ":
+                # The Stage 8 fork: stopping at the demo is the default
+                # for tests that predate the fork and supply no answer
+                # for it. (The key/manifest reuse prompts use the same
+                # text but always have explicit answers.)
+                response = "2"
             else:
                 pytest.fail(f"unexpected setup prompt: {prompt}")
         if (
@@ -532,7 +538,14 @@ def _run_elevated_launch_in_process(monkeypatch):
     """
 
     def run_elevated_in_process(
-        verified_manifest, *, root, public_key_path, child_uid, child_gid, report=None
+        verified_manifest,
+        *,
+        root,
+        public_key_path,
+        child_uid,
+        child_gid,
+        report=None,
+        **kwargs,
     ):
         return cli._setup_after_verification(
             verified_manifest,
@@ -541,6 +554,14 @@ def _run_elevated_launch_in_process(monkeypatch):
             child_uid=child_uid,
             child_gid=child_gid,
             report=report,
+            stage_number=kwargs.get("stage_number", 7),
+            stage_name=kwargs.get("stage_name", "First verified v2 launch"),
+            stage_key=kwargs.get("stage_key", "stage7"),
+            journal_key=kwargs.get("journal_key", "journal"),
+            command_name=kwargs.get("command_name", "demo command"),
+            launch_prompt=kwargs.get(
+                "launch_prompt", "Run the first verified launch now? [y/N]: "
+            ),
         )
 
     monkeypatch.setattr(cli, "_setup_elevated_launch", run_elevated_in_process)
@@ -1418,10 +1439,21 @@ def test_setup_launch_subcommand_maps_exit_status(tmp_path, monkeypatch):
         public_key=tmp_path / "public.pub",
         uid=1000,
         gid=1000,
+        stage_number=7,
+        stage_name="First verified v2 launch",
+        command_name="demo command",
+        launch_prompt="Run the first verified launch now? [y/N]: ",
     )
 
     def fake_after_verification(
-        envelope, *, root, public_key_path, child_uid, child_gid, report=None
+        envelope,
+        *,
+        root,
+        public_key_path,
+        child_uid,
+        child_gid,
+        report=None,
+        **kwargs,
     ):
         if report is not None:
             report["stage7"] = {

@@ -77,6 +77,17 @@ def _run_stage9_setup(
     _set_environment(monkeypatch)
     _run_elevated_launch_in_process(monkeypatch)
     monkeypatch.chdir(tmp_path)
+    # The launches are faked, but they still write a marker line into
+    # the journal, so the journal file exists with real content: the
+    # "no secrets in the journal" assertions check something.
+    def marking_launch(root, envelope, public_key, command, **kwargs):
+        journal = kwargs["journal"]
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        with journal.open("a", encoding="utf-8") as handle:
+            handle.write("launch\n")
+        return 0
+
+    monkeypatch.setattr(cli, "launch", marking_launch)
     _set_stage8_responses(
         monkeypatch,
         responses,

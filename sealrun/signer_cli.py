@@ -1850,6 +1850,17 @@ def init_signer(config_path: str | Path, key_path: str | Path, *,
     return config
 
 
+def _audit_log_present(config: dict[str, Any], config_dir: Path) -> bool:
+    """True when the signer audit log file exists and is non-empty."""
+    log_path = _resolve(config.get("log_file", "signer-audit.jsonl"), config_dir)
+    if not os.path.lexists(log_path):
+        return False
+    try:
+        return os.path.getsize(log_path) > 0
+    except OSError:
+        return False
+
+
 def _last_signed_anchor(config: dict[str, Any], config_dir: Path) -> dict[str, Any] | None:
     """Last ``signed`` entry in the signer audit log, if any.
 
@@ -1864,7 +1875,15 @@ def _last_signed_anchor(config: dict[str, Any], config_dir: Path) -> dict[str, A
 
     Entries signed before the change value was recorded carry no
     ``change_value_sats``: the caller still chains on the txid and
-    skips the value check for those entries.
+    skips the value check for those entries. Entries from before the
+    audit log gained its hash chain (legacy prefix) are likewise
+    accepted as chain anchors: they are unauthenticated on their own,
+    but the first chained entry's ``prev`` hash binds the whole legacy
+    prefix, so editing one afterwards breaks verification from that
+    entry on. A log that is entirely legacy has no such anchor yet;
+    that is bounded by the config's own trust perimeter — the log and
+    the config live in the same directory, so anyone able to forge a
+    legacy entry can edit the expectation in the config directly.
     """
     log_path = _resolve(config.get("log_file", "signer-audit.jsonl"), config_dir)
     if not os.path.lexists(log_path):
@@ -1919,7 +1938,14 @@ def set_expectation(config_path: str | Path, *, prev_txid: str, utxo_txid: str,
     instead of failing later at signing. Every change is appended to
     the audit log as an ``expectation_changed`` entry (old vs new
     values) before the config is written; a failed audit write fails
-    the command.
+    the command. If the log is missing or empty while an expectation
+    was already recorded, the chain state before this point is unknown
+    — a deleted log must not silently reset the chain to genesis — so
+    a ``chain_reset`` entry naming the old expectation is appended
+    first, as the fresh log's opening entry, so any later auditor sees
+    that history was lost here. (Detection, not prevention: the log
+    and the config live in the same directory, so anyone able to
+    delete the log can edit the config directly.)
     """
     config_path = Path(config_path)
     config = load_config(config_path)
@@ -1979,6 +2005,22 @@ def set_expectation(config_path: str | Path, *, prev_txid: str, utxo_txid: str,
         "utxo": config.get("expected_utxo"),
         "payload_hex": config.get("expected_payload_hex"),
     }
+    if last is None and old_expectation["prev_txid"] is not None \
+            and not _audit_log_present(config, config_dir):
+        # The log is missing or empty while an expectation was already
+        # recorded: either the log was deleted, or the config was
+        # hand-built. Either way the chain state before this point is
+        # unknown, and silently treating it as genesis would let a
+        # deleted log reset the chain without a trace. Record the
+        # reset as the fresh log's opening entry, before the
+        # expectation change, so any later auditor sees it.
+        _append_log(config, config_dir, {
+            "decision": "chain_reset",
+            "reason": "audit log was missing or empty while an "
+                      "expectation was already recorded; chain state "
+                      "before this point is unknown",
+            "old_prev_txid": old_expectation["prev_txid"],
+        })
     new_expectation = {
         "prev_txid": prev_txid,
         "utxo": {"txid": utxo_txid, "vout": utxo_vout, "value": utxo_value},

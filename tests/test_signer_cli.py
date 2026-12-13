@@ -1639,3 +1639,60 @@ def test_set_expectation_logs_expectation_changed(env):
     assert entries[0]["new"]["prev_txid"] == "44" * 32
     assert entries[0]["new"]["utxo"]["value"] == 98_000
     assert entries[0]["new"]["payload_hex"] == new_payload.hex()
+
+
+def test_check_hard_rules_refuses_two_change_outputs(env):
+    # Review follow-up on B4: the recorded change value is the single
+    # non-OP_RETURN output. That is exact, not an assumption: the
+    # output-count rule caps the tx at 2 outputs and decode_op_return
+    # requires exactly one OP_RETURN output, so a second change output
+    # cannot exist — an OP_RETURN + 2 change tx has 3 outputs and is
+    # refused here, before any approval.
+    tx = _unsigned_tx(
+        env,
+        extra_outputs=(
+            TxOut(
+                1000,
+                build_p2pkh_script_for_address(env["addr"], "testnet"),
+            ),
+        ),
+    )
+    assert len(tx.outputs) == 3
+    with pytest.raises(Refusal, match="1-2 outputs"):
+        check_hard_rules(tx, env["config"], env["payload"].hex())
+
+
+def test_set_expectation_records_chain_reset_when_log_missing(env):
+    # Review follow-up on B4: a missing/empty log while an expectation
+    # was already recorded must not silently reset the chain to
+    # genesis. The fresh log opens with a chain_reset entry naming
+    # the old expectation, so any later auditor sees history was lost
+    # here; the expectation change itself still lands.
+    assert not (env["dir"] / "audit.jsonl").exists()
+    set_expectation(env["config_path"], prev_txid="44" * 32,
+                    utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000)
+    entries = _log_entries(env)
+    assert entries[0]["decision"] == "chain_reset"
+    assert entries[0]["old_prev_txid"] == PREV_TXID
+    assert entries[1]["decision"] == "expectation_changed"
+    # A second change, with the log now present, adds no reset.
+    set_expectation(env["config_path"], prev_txid="55" * 32,
+                    utxo_txid="55" * 32, utxo_vout=1, utxo_value=97_000)
+    entries = _log_entries(env)
+    assert [e["decision"] for e in entries] == [
+        "chain_reset", "expectation_changed", "expectation_changed",
+    ]
+
+
+def test_set_expectation_no_chain_reset_on_fresh_signer(env):
+    # No prior expectation (init_signer state): a missing log is
+    # genuine genesis, not a reset — no marker is recorded.
+    config = dict(env["config"])
+    config["expected_prev_txid"] = None
+    config["expected_utxo"] = None
+    config["expected_payload_hex"] = None
+    env["config_path"].write_text(json.dumps(config), encoding="utf-8")
+    set_expectation(env["config_path"], prev_txid="44" * 32,
+                    utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000)
+    entries = _log_entries(env)
+    assert [e["decision"] for e in entries] == ["expectation_changed"]

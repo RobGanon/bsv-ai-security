@@ -5130,6 +5130,19 @@ def main(argv=None):
                         "against the signer display before approving."
                     )
                 else:
+                    # Fee cap, before any network call: broadcast-signed
+                    # spends real (testnet) funds from an already-signed
+                    # tx, so a typo'd --fee-sats is capped here just as
+                    # on the direct --broadcast path. Export-unsigned
+                    # spends nothing and is not capped; the fee is
+                    # enforced at signing (ceremony cap) and here.
+                    fee_cap = load_fee_cap()
+                    if args.fee_sats > fee_cap:
+                        raise PublisherError(
+                            f"--fee-sats {args.fee_sats} exceeds the maximum "
+                            f"broadcast fee of {fee_cap:,} sats "
+                            "(SEALRUN_BSV_MAX_FEE_SAT)"
+                        )
                     signed_hex = args.broadcast_signed.read_text(
                         encoding="utf-8"
                     ).strip()

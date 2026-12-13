@@ -4492,7 +4492,7 @@ def main(argv=None):
                 # range holds no acceptance. Only the binding against
                 # signed manifests was not re-checked.
                 print(
-                    "NOTE: acceptance binding was not re-checked against "
+                    "WARNING: acceptance binding was NOT re-checked against "
                     "signed manifests: re-run with --manifest and "
                     "--public-key to verify the binding. This check "
                     "confirmed the anchored range holds no acceptance."

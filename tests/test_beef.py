@@ -745,7 +745,7 @@ def test_cli_beef_file_failure_prints_failed_line(tmp_path, capsys, monkeypatch)
 
 def test_two_mined_txs_share_one_bump():
     from sealrun.bsv import Tx, TxOut, parse_tx
-    from sealrun.spv import build_bump, merkle_root, verify_pow
+    from sealrun.spv import build_bump, header_hash, merkle_root, verify_pow
 
     raw_a = Tx(1, [], [TxOut(1, b"\x01")], 0).serialize()
     raw_b = Tx(1, [], [TxOut(2, b"\x02")], 0).serialize()
@@ -761,6 +761,12 @@ def test_two_mined_txs_share_one_bump():
         if verify_pow(header.to_bytes(), 0x207FFFFF):
             break
         nonce += 1
+    # L-A3: the BUMP verifier binds the header's claimed hash to its
+    # bytes, so the stub must carry its real hash, not the placeholder.
+    # BlockHeader is frozen: set it via dataclasses.replace.
+    from dataclasses import replace
+
+    header = replace(header, hash=header_hash(header.to_bytes()))
     beef = Beef(
         bumps=(bump,),
         txs=(
@@ -776,7 +782,7 @@ def test_two_mined_txs_share_one_bump():
 
 def test_deep_ancestry_chain_verifies():
     from sealrun.bsv import Tx, TxIn, TxOut, parse_tx
-    from sealrun.spv import build_bump, verify_pow
+    from sealrun.spv import build_bump, header_hash, verify_pow
 
     # Root is a mined coinbase-like tx (single-tx block, empty BUMP
     # path, root == txid); 59 unmined descendants each spend the
@@ -796,6 +802,12 @@ def test_deep_ancestry_chain_verifies():
         if verify_pow(header.to_bytes(), 0x207FFFFF):
             break
         nonce += 1
+    # L-A3: the BUMP verifier binds the header's claimed hash to its
+    # bytes, so the stub must carry its real hash, not the placeholder.
+    # BlockHeader is frozen: set it via dataclasses.replace.
+    from dataclasses import replace
+
+    header = replace(header, hash=header_hash(header.to_bytes()))
     raws = [root_raw]
     prev_txid = root_txid
     for _ in range(59):

@@ -507,7 +507,7 @@ def test_bootstrap_refuses_an_anchored_acceptance_without_manifest_binding(
     }
     anchor, txs = anchor_from_fields(fields)
 
-    with pytest.raises(VerificationError, match="not supplied to prove the acceptance binding"):
+    with pytest.raises(VerificationError, match="cannot verify acceptance binding without manifests and a trusted public key"):
         do_bootstrap(journal, isolated_cache, [anchor], txs)
     assert not isolated_cache.exists()
 
@@ -528,7 +528,7 @@ def test_launch_and_finish_events_do_not_advance_the_anchored_checkpoint(
     }
     anchor, txs = anchor_from_fields(fields)
 
-    with pytest.raises(VerificationError, match="max bound manifest_accepted sequence \\(0\\)"):
+    with pytest.raises(VerificationError, match="anchor release_seq 5 does not match the journal-derived bound release_seq 0"):
         do_bootstrap(journal, isolated_cache, [anchor], txs)
     assert not isolated_cache.exists()
 

@@ -320,7 +320,9 @@ def test_end_to_end_acceptance_anchor_verify(tmp_path):
     assert result["release_seq"] == 4
     payload = bytes.fromhex(result["payload_hex"])
     assert len(payload) == 84
-    verified = verify_journal_against_anchor(journal, payload)
+    verified = verify_journal_against_anchor(
+        journal, payload, manifests, key.pubkey_compressed()
+    )
     assert verified["verified"] is True
     assert verified["anchored_release_seq"] == 4
     assert decode_anchor_payload(payload)["release_seq"] == 4
@@ -349,8 +351,12 @@ def test_old_anchors_still_decode_and_verify(tmp_path):
         journal, start_seq=1, manifests=manifests, public_key=key.pubkey_compressed()
     )
     assert result["release_seq"] == 6
+    # B11: verification without bindings now fails closed on any
+    # acceptance-bearing journal, so the manifests + key must be
+    # supplied here — the acceptance above is real, not incidental.
     assert verify_journal_against_anchor(
-        journal, bytes.fromhex(result["payload_hex"])
+        journal, bytes.fromhex(result["payload_hex"]),
+        manifests, key.pubkey_compressed()
     )["verified"] is True
 
 

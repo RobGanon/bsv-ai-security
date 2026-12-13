@@ -65,6 +65,10 @@ from .publisher import (
     PublisherConfig,
     PublisherError,
 )
+from .publishing import (
+    load_fee_cap,
+    require_mainnet_confirmation,
+)
 from .core import (
     VerificationError,
     _no_duplicate_object,
@@ -301,6 +305,9 @@ _SETUP_PROGRESS_STAGES = (
     (5, "Manual signing", "you sign in a second terminal"),
     (6, "Verification", "signature and artifact hashes"),
     (7, "First verified launch", ""),
+    (8, "Real manifest key", "real keypair, re-seal, real launch"),
+    (9, "Anchor identity", "signer config, TOTP enrollment"),
+    (10, "Network choice and funding", "testnet faucet or mainnet funding"),
 )
 
 # Stage 8 (guided anchoring flow): paths for the real manifest signing
@@ -366,7 +373,7 @@ def _stage8_key_id(public_key: bytes) -> str:
 
 def _setup_progress_header() -> None:
     """Print the setup checklist once, before the first stage runs."""
-    print("\nSealRun setup — 7 stages\n")
+    print(f"\nSealRun setup — {len(_SETUP_PROGRESS_STAGES)} stages\n")
     for number, name, detail in _SETUP_PROGRESS_STAGES:
         suffix = f" — {detail}" if detail else ""
         print(f"[ ] {number}. {name}{suffix}")
@@ -399,7 +406,7 @@ def _setup_manual_signing(
 ) -> int:
     try:
         manifest_text = manifest_path.read_text(encoding="utf-8")
-        _read_json(manifest_path)
+        unsigned_manifest = _read_json(manifest_path)
     except (OSError, VerificationError) as exc:
         print(f"ERROR: cannot review unsigned manifest: {exc}", file=sys.stderr)
         return 1
@@ -409,17 +416,35 @@ def _setup_manual_signing(
     print(manifest_text, end="" if manifest_text.endswith("\n") else "\n")
     print("Stage 5 will not run the signing command or access the private key.")
 
-    existing_fingerprint = None
+    existing_hash = None
+    already_signed = False
     if os.path.lexists(signed_manifest_path):
         try:
-            info = signed_manifest_path.stat()
+            existing_hash = hashlib.sha256(
+                signed_manifest_path.read_bytes()
+            ).hexdigest()
         except OSError as exc:
             print(
                 f"ERROR: cannot inspect existing signed manifest: {exc}",
                 file=sys.stderr,
             )
             return 1
-        existing_fingerprint = (info.st_mtime_ns, info.st_size)
+        try:
+            existing_envelope = _read_json(signed_manifest_path)
+        except (OSError, VerificationError):
+            existing_envelope = None
+        # A re-sign of an unchanged manifest is byte-identical
+        # (signing is deterministic), so an unchanged hash alone
+        # cannot tell "re-signed" from "never ran". What matters
+        # is whether the existing signature already covers exactly
+        # this manifest: if it does, identical bytes are a valid
+        # reuse and the mandatory verification after this stage
+        # still checks the signature itself. If it signs something
+        # else, unchanged bytes mean the user did not re-sign.
+        already_signed = (
+            isinstance(existing_envelope, dict)
+            and existing_envelope.get("payload") == unsigned_manifest
+        )
         print(f"Existing signed manifest found: {signed_manifest_path}")
         if not _confirm_setup(
             "Allow the manual manifest-sign command to overwrite it? [y/N]: "
@@ -471,20 +496,29 @@ def _setup_manual_signing(
             )
             return 1
         signed_manifest = signed_manifest_path.read_bytes()
-        if existing_fingerprint is not None:
-            info = signed_manifest_path.stat()
     except OSError as exc:
         print(f"ERROR: cannot read signed manifest: {exc}", file=sys.stderr)
         return 1
-    if existing_fingerprint is not None and (
-        info.st_mtime_ns,
-        info.st_size,
-    ) == existing_fingerprint:
-        print(
-            f"ERROR: signed manifest was not refreshed: {signed_manifest_path}",
-            file=sys.stderr,
-        )
-        return 1
+    if existing_hash is not None and (
+        hashlib.sha256(signed_manifest).hexdigest() == existing_hash
+    ):
+        if already_signed:
+            # Deterministic re-signing of an unchanged manifest
+            # produces identical bytes: the existing signature already
+            # covers exactly this manifest, so there is nothing to
+            # refresh. The mandatory verification after this stage
+            # still checks the signature and artifact hashes.
+            print(
+                "Signed manifest unchanged: it already covers this "
+                "manifest, so re-signing produces identical bytes. "
+                "Continuing to verification."
+            )
+        else:
+            print(
+                f"ERROR: signed manifest was not refreshed: {signed_manifest_path}",
+                file=sys.stderr,
+            )
+            return 1
     if not signed_manifest.strip():
         print(
             f"ERROR: signed manifest is empty: {signed_manifest_path}",
@@ -1505,7 +1539,11 @@ def _setup_self_check_report(report: dict) -> None:
         else:
             print(f"Stage 10: {status} — {detail}; funding NOT CHECKED")
 
-    print("Anchoring: NOT PERFORMED — it is not built yet")
+    print(
+        "Anchoring: NOT PERFORMED — this wizard run stops before "
+        "anchoring; the first anchor is a separate step, see "
+        "docs/guided-anchoring-flow.md"
+    )
     journal = report["journal"]
     path = journal["path"] if journal["path"] is not None else "not created"
     print(f"Journal: {path} — {journal['status']}")
@@ -2076,6 +2114,14 @@ def _stage10_funding_address(anchor_address: str, network: str) -> str:
     """
     network = validate_network(network)
     if network == "testnet":
+        # The testnet address is checked, not returned verbatim: a
+        # garbage or wrong-network address must stop the stage here,
+        # not be displayed and funded and fail only at signing time.
+        version, payload = base58check_decode(anchor_address)
+        if version != 0x6F or len(payload) != 20:
+            raise ValueError(
+                "anchor address is not a testnet P2PKH address"
+            )
         return anchor_address
     version, payload = base58check_decode(anchor_address)
     if version != 0x6F or len(payload) != 20:
@@ -2162,6 +2208,19 @@ def _stage10_funding_record(marker_path: Path, anchor_address: str) -> dict | No
         return None
     if not isinstance(record.get("funding_address"), str):
         return None
+    # Cross-check the funding address against the anchor address: a
+    # hand-edited record could pair the state with an arbitrary
+    # address, and the unfunded-resume path would then check/fund
+    # that address. A record that fails the derivation is treated as
+    # no record at all.
+    try:
+        expected_funding = _stage10_funding_address(
+            anchor_address, record["network"]
+        )
+    except ValueError:
+        return None
+    if record["funding_address"] != expected_funding:
+        return None
     return record
 
 
@@ -2194,9 +2253,11 @@ def _setup_stage9(report: dict, stop) -> int:
     fork. Creates the signer config and anchor key through the
     ceremony's own ``init_signer`` (testnet only — Stage 10 owns the
     network choice, so there is no mainnet config path in this slice),
-    shows the TOTP secret and the otpauth:// payload once for the
-    authenticator app, and requires one code from the app as proof of
-    enrollment before continuing. The proof is a stateless TOTP check:
+    shows the otpauth:// enrollment payload once for the
+    authenticator app (the single display of the TOTP secret — the
+    bare-secret print from ``init_signer`` is suppressed here), and
+    requires one code from the app as proof of enrollment before
+    continuing. The proof is a stateless TOTP check:
     it never records the code or its time-step as used, so the same
     code may legitimately authorize the first signing later. The wizard
     displays the anchor address and never retains the anchor key: it
@@ -2270,6 +2331,33 @@ def _setup_stage9(report: dict, stop) -> int:
                 file=sys.stderr,
             )
             return stop9(f"existing signer config is invalid: {exc}")
+        # The config names its own key file: it must be the key file
+        # this stage permission-checks below. A config created manually
+        # (e.g. `sealrun signer init --key-file <elsewhere>`) would
+        # otherwise pass stage 9 while the wizard checked an unrelated
+        # file, and a config whose key target is missing would complete
+        # stage 9 and fail only later at signing time.
+        recorded_key = config.get("key_file")
+        if not isinstance(recorded_key, str) or not recorded_key:
+            print(
+                "ERROR: existing signer config has no key_file.",
+                file=sys.stderr,
+            )
+            return stop9("existing signer config has no key_file")
+        recorded_key_path = Path(recorded_key)
+        if not recorded_key_path.is_absolute():
+            recorded_key_path = config_path.parent / recorded_key_path
+        if recorded_key_path.resolve() != key_abs:
+            print(
+                "ERROR: existing signer config key_file "
+                f"{recorded_key} does not match the wizard anchor key "
+                f"file {key_path}.",
+                file=sys.stderr,
+            )
+            return stop9(
+                "existing signer config key_file does not match the "
+                "wizard anchor key file"
+            )
         print(
             "Reusing existing signer config. No new key was generated and "
             "no username or password was asked."
@@ -2292,7 +2380,21 @@ def _setup_stage9(report: dict, stop) -> int:
             "signing ceremony, plus an authenticator-app enrollment."
         )
         try:
-            config = init_signer(config_abs, key_abs)
+            # init_signer's output includes the bare TOTP secret print;
+            # the wizard must never forward it to the terminal. Do not
+            # filter it by substring: a denylist the next secret-carrying
+            # line could evade, and printing filtered output still hands
+            # a secret-carrying value to print(). Discard every line
+            # here instead and print only what the wizard needs, from
+            # the returned config, below. The otpauth:// payload further
+            # down is the single display of the secret.
+            config = init_signer(
+                config_abs, key_abs, output_fn=lambda line: None
+            )
+            print(
+                "Next: `sealrun signer expect` to set the expected UTXO "
+                "and payload."
+            )
         except (SignerError, EOFError, OSError) as exc:
             print(
                 f"ERROR: signer config could not be created: {exc}",
@@ -2365,9 +2467,9 @@ def _setup_stage9(report: dict, stop) -> int:
     else:
         if stage9["config_status"] == "newly created":
             print(
-                "Add the TOTP secret to your authenticator app. The signer "
-                "setup above showed the secret, and the payload below "
-                "carries the same secret for your app:"
+                "Add the TOTP secret to your authenticator app with the "
+                "payload below (shown once — the setup does not repeat "
+                "it); it carries the same secret for your app:"
             )
         else:
             print(
@@ -2448,29 +2550,64 @@ def _setup_stage9(report: dict, stop) -> int:
     return 0
 
 
+def _stage10_explorer_url(network: str, address: str) -> str:
+    """Whatsonchain explorer link for an address (B10): the balance
+    endpoint has been observed failing for no-history addresses while
+    the explorer still answers, so a dead lookup points the user
+    out-of-band instead of leaving them looping."""
+    base = (
+        "https://test.whatsonchain.com"
+        if network == "testnet"
+        else "https://whatsonchain.com"
+    )
+    return f"{base}/address/{address}"
+
+
+def _stage10_print_next_steps() -> None:
+    """The guided flow ends at stage 10 in this build: stages 11
+    (first anchor) and 12 (summary + rhythm) are not built yet, and
+    there is no `sealrun anchor` command. Say so plainly, with the
+    manual next step, instead of leaving the user at "funded" with
+    nowhere to go. Printed on both the first-time and the resumed
+    completion paths."""
+    print(
+        "\nWhat happens next: the first anchor is a separate step, not "
+        "part of this wizard run yet. Stages 11–12 and the `sealrun "
+        "anchor` repeat command are the next build slice. Until then, "
+        "anchor manually: `sealrun anchor-payload` to prepare the "
+        "payload, then `sealrun signer expect` / `sealrun signer sign` "
+        "for the ceremony approval, then broadcast — see "
+        "docs/guided-anchoring-flow.md."
+    )
+
+
 def _setup_stage10(report: dict, stop) -> int:
     """Stage 10 — network choice and funding (guided anchoring flow).
 
     Runs after Stage 9 completes. Asks which network the anchor
-    lives on — testnet (default, pre-selected) or mainnet, which only
-    proceeds past an explicit confirmation screen (type MAINNET), so
-    real-BSV anchoring is never accidental. The funding address is
-    the Stage 9 anchor address on testnet, or the same key's mainnet
-    re-encoding of it (see ``_stage10_funding_address``); the wizard
-    never reads the anchor key. The user funds that address — testnet
-    via the TTN faucet link, mainnet from their own wallet — and the
-    wizard checks the balance (confirmed + unconfirmed; faucet funds
-    are spendable on receipt) and waits in a check-again/stop loop
-    until at least one anchor's worth is visible. No funds, no
-    proceed; an uncheckable balance is unknown, never zero. Every
-    stop is fail-closed and resumable by re-running setup: the choice
-    and funded state are recorded in ``keys/stage10-funding.json``,
-    so a funded address is not re-asked and an unfunded one resumes
-    at the funding wait for the recorded network. Mainnet
-    confirmation is required again at signing time via the existing
-    guards (``SEALRUN_BSV_MAINNET_CONFIRM`` + ``--confirm-mainnet``)
-    — this stage only adds the confirmation screen, and never signs
-    anything itself.
+    lives on — testnet (default, pre-selected) or mainnet. The
+    funding address is the Stage 9 anchor address on testnet, or the
+    same key's mainnet re-encoding of it (see
+    ``_stage10_funding_address``); the wizard never reads the anchor
+    key. The user funds that address — testnet via the TTN faucet
+    link, mainnet from their own wallet — and the wizard checks the
+    balance (confirmed + unconfirmed; faucet funds are spendable on
+    receipt) and waits in a check-again/stop loop until at least one
+    anchor's worth is visible. No funds, no proceed; an uncheckable
+    balance is unknown, never zero. Every stop is fail-closed and
+    resumable by re-running setup: the choice and funded state are
+    recorded in ``keys/stage10-funding.json``, so an unfunded address
+    resumes at the funding wait for the recorded network. A funded
+    address is re-checked on resume — the record is a hint, not a
+    verdict: an uncheckable balance stops, and a balance below one
+    anchor's worth returns to the funding wait. Mainnet funding is
+    NOT collected in this build: the signer refuses mainnet
+    unconditionally and no mainnet signer config can be created, so
+    choosing mainnet stops here with that stated instead of taking
+    real BSV for a signing path that does not exist. (When mainnet
+    signing lands, mainnet confirmation is required again at signing
+    time via the guards ``SEALRUN_BSV_MAINNET_CONFIRM`` +
+    ``--confirm-mainnet`` — the publish path enforces both.)
     """
     report["current_stage"] = "Stage 10 — network choice and funding"
     stage10 = report["stage10"]
@@ -2493,40 +2630,91 @@ def _setup_stage10(report: dict, stop) -> int:
 
     marker_path = _STAGE10_FUNDING_MARKER
     record = _stage10_funding_record(marker_path, anchor_address)
+    if record is not None and record.get("network") == "mainnet":
+        # A record written before the mainnet stop landed (B6): the
+        # old build collected mainnet funding, this one does not.
+        # Refuse to resume it as mainnet rather than completing a
+        # mainnet-funded stage for a signing path that does not exist.
+        return stop10(
+            "this run resumes a mainnet funding record, but mainnet "
+            "signing is not enabled in this build: the signer refuses "
+            "mainnet, so no mainnet anchor can be signed yet. Remove "
+            f"{marker_path} and re-run setup to start over on testnet."
+        )
     if record is not None and record["funded"] is True:
-        # Funded on an earlier run: nothing to ask, nothing to check.
-        # Stage 11 re-derives the funding UTXO from the chain when it
-        # builds the anchor tx, so this is a resume shortcut, not the
-        # last word on whether the funds are still there.
-        stage10.update(
-            {
-                "network": record["network"],
-                "funding_address": record["funding_address"],
-                "funded": True,
-                "balance_sats": record.get("balance_sats"),
-            }
+        # Funded on an earlier run: re-check the balance. The record
+        # is unsigned JSON and the funds may have moved since, so it
+        # is a resume hint, not a verdict — and the stage-11
+        # re-derivation that was supposed to catch staleness is not
+        # built yet. An uncheckable balance stops; a balance below one
+        # anchor's worth returns to the funding wait.
+        balance = _stage10_address_balance(
+            record["funding_address"], record["network"]
         )
-        balance = stage10["balance_sats"]
-        balance_text = (
-            f"{balance:,} sats" if isinstance(balance, int) else "unknown balance"
-        )
+        if balance is None:
+            print(
+                "Check the address in the explorer to confirm funding "
+                "out-of-band: "
+                f"{_stage10_explorer_url(record['network'], record['funding_address'])}"
+            )
+            return stop10(
+                "funded address could not be re-checked: the chain "
+                "lookup did not answer. The funds may or may not still "
+                "be there — the wizard does not trust the earlier "
+                "record alone."
+            )
+        if balance >= _STAGE10_MIN_BALANCE_SATS:
+            stage10.update(
+                {
+                    "network": record["network"],
+                    "funding_address": record["funding_address"],
+                    "funded": True,
+                    "balance_sats": balance,
+                }
+            )
+            print(
+                "Anchor funding re-checked: "
+                f"{record['network']}, {record['funding_address']}, "
+                f"{balance:,} sats visible."
+            )
+            try:
+                _stage10_write_funding_record(
+                    marker_path,
+                    network=record["network"],
+                    anchor_address=anchor_address,
+                    funding_address=record["funding_address"],
+                    funded=True,
+                    balance_sats=balance,
+                )
+            except (OSError, VerificationError) as exc:
+                return stop10(
+                    "funding was confirmed but could not be recorded: "
+                    f"{exc}"
+                )
+            _setup_progress_done(
+                10,
+                "Network choice and funding",
+                f"{record['network']} anchor address funded: "
+                f"{balance:,} sats",
+            )
+            stage10["status"] = "complete"
+            stage10["detail"] = (
+                f"{record['network']} funding re-checked on this run: "
+                f"{balance:,} sats at {record['funding_address']}"
+            )
+            _stage10_print_next_steps()
+            return 0
+        # Funds moved or spent since the record was written: fall
+        # through to the funding wait for the recorded network.
+        network = record["network"]
+        funding_address = record["funding_address"]
         print(
-            "Anchor funding was already confirmed on an earlier run: "
-            f"{record['network']}, {record['funding_address']}, "
-            f"{balance_text}."
+            f"Balance at {funding_address} is now {balance:,} sats — "
+            f"below the {_STAGE10_MIN_BALANCE_SATS}-sat minimum, so the "
+            "earlier funded record no longer holds. Funding again for "
+            f"{network}."
         )
-        _setup_progress_done(
-            10,
-            "Network choice and funding",
-            f"{record['network']} anchor address already funded",
-        )
-        stage10["status"] = "complete"
-        stage10["detail"] = (
-            f"{record['network']} funding confirmed on an earlier run"
-        )
-        return 0
-
-    if record is not None and record["funded"] is False:
+    elif record is not None and record["funded"] is False:
         # Resuming an unfunded run: the network choice (and, for
         # mainnet, the confirmation screen) already happened, so go
         # straight to the funding wait for the recorded network.
@@ -2567,32 +2755,19 @@ def _setup_stage10(report: dict, stop) -> int:
             )
 
         if network == "mainnet":
-            # Explicit confirmation screen: real BSV, never accidental.
-            print("\nMainnet confirmation — this spends real BSV.")
-            print(f"Anchor address (mainnet): {funding_address}")
-            print(
-                "Suggested funding: "
-                f"{_STAGE10_SUGGESTED_MAINNET_FUNDING_SATS:,} sats — "
-                "enough for about 20 anchors at ~500 sats each, plus a "
-                "fee buffer. The amount is a suggestion, not a "
-                "requirement: the wizard continues once at least one "
-                f"anchor's worth ({_STAGE10_MIN_BALANCE_SATS} sats) is "
-                "visible."
+            # Mainnet signing is not enabled in this build: the signer
+            # refuses mainnet unconditionally and no mainnet signer
+            # config can be created. Collecting mainnet funding now
+            # would park real BSV in an address with no in-tool spend
+            # path, so the stage stops here instead — before any
+            # funding is asked for — and nothing is recorded.
+            return stop10(
+                "mainnet signing is not enabled in this build: the "
+                "signer refuses mainnet, so no mainnet anchor can be "
+                "signed yet. Fund nothing on mainnet from this wizard "
+                "until the mainnet signing step lands; testnet is the "
+                "available path."
             )
-            print(
-                "Send the funds from your own wallet to that address. "
-                "Mainnet anchoring will ask for confirmation again at "
-                "signing time."
-            )
-            try:
-                confirm = input(
-                    "Type MAINNET to confirm real-BSV anchoring, or "
-                    "anything else to stop: "
-                ).strip()
-            except EOFError:
-                return stop10("mainnet was not confirmed")
-            if confirm.lower() != "mainnet":
-                return stop10("mainnet confirmation was declined")
 
     stage10.update(
         {
@@ -2647,6 +2822,15 @@ def _setup_stage10(report: dict, stop) -> int:
                 "Could not check the balance: the chain lookup did not "
                 "answer. The funds may or may not be there — the wizard "
                 "does not guess."
+            )
+            # The WoC balance endpoint has been observed failing for
+            # addresses with no history (HTTP 500), while the explorer
+            # still answers: point the user there so they can confirm
+            # funding out-of-band instead of looping on a dead lookup.
+            print(
+                "Check the address in the explorer to confirm funding "
+                "out-of-band: "
+                f"{_stage10_explorer_url(network, funding_address)}"
             )
             stage10["balance_sats"] = None
         elif balance >= _STAGE10_MIN_BALANCE_SATS:
@@ -2704,6 +2888,12 @@ def _setup_stage10(report: dict, stop) -> int:
         f"{network} funding confirmed: "
         f"{stage10['balance_sats']:,} sats at {funding_address}"
     )
+    # The guided flow ends here in this build: stages 11 (first
+    # anchor) and 12 (summary + rhythm) are not built yet, and there
+    # is no `sealrun anchor` command. Say so plainly, with the manual
+    # next step, instead of leaving the user at "funded" with nowhere
+    # to go.
+    _stage10_print_next_steps()
     return 0
 
 
@@ -3654,6 +3844,33 @@ def _print_journal_chain(journal, *, show_all=False, summary_printed=False):
     sys.stdout.flush()
 
 
+def _require_mainnet_confirmation_for_endpoint(args) -> None:
+    """Require --confirm-mainnet for an explicit non-default --woc-base.
+
+    Anchor transactions are network-agnostic: the only thing binding a
+    broadcast to a network is the endpoint it is POSTed to. An explicit
+    ``--woc-base`` that differs from the selected network's built-in
+    default is therefore a mainnet spend waiting to happen (a mainnet
+    endpoint under ``--network testnet``), even though the built-in
+    opposite-network URL is already refused by
+    :func:`validate_woc_network_base`. The built-in default itself —
+    explicit or implied — needs no extra confirmation beyond the
+    network's own gate.
+    """
+    if args.woc_base is None:
+        return
+    default = WOC_MAINNET_BASE if args.network == "mainnet" else WOC_TTN_BASE
+    normalized = validate_woc_network_base(args.woc_base, args.network)
+    if normalized != default and not args.confirm_mainnet:
+        raise PublisherError(
+            "explicit --woc-base "
+            f"{args.woc_base!r} differs from the built-in default for "
+            f"network {args.network!r}: the endpoint decides which chain "
+            "an anchor lands on, so pass --confirm-mainnet to confirm "
+            "this endpoint"
+        )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="sealrun", description="Local AI artifact trust core")
     parser.add_argument("--version", action="version", version=f"sealrun {_SEALRUN_VERSION}")
@@ -4269,10 +4486,16 @@ def main(argv=None):
             print(json.dumps(result, indent=2, sort_keys=True))
             print("LOCAL CHECK ONLY: BSV transaction inclusion has not been verified.")
             if args.manifest is None and args.public_key is None:
+                # The release_seq was still checked: without manifests
+                # the derivation fails closed on any acceptance in
+                # range, so verified: True here means the anchored
+                # range holds no acceptance. Only the binding against
+                # signed manifests was not re-checked.
                 print(
-                    "WARNING: acceptance binding was NOT re-checked: "
-                    "re-run with --manifest and --public-key to re-derive "
-                    "binding from the signed manifests."
+                    "WARNING: acceptance binding was NOT re-checked against "
+                    "signed manifests: re-run with --manifest and "
+                    "--public-key to verify the binding. This check "
+                    "confirmed the anchored range holds no acceptance."
                 )
         elif args.command == "anchor-chain-verify":
             anchors: list[dict] = []
@@ -4882,6 +5105,10 @@ def main(argv=None):
                         "mainnet: the offline-signing flow is testnet-only "
                         "until a witnessed mainnet-key step exists"
                     )
+                # A non-built-in endpoint decides the chain, not the
+                # --network flag: a mainnet --woc-base under testnet
+                # would broadcast real funds with no mainnet gate.
+                _require_mainnet_confirmation_for_endpoint(args)
                 if os.environ.get("ANCHOR_WIF"):
                     raise PublisherError(
                         "--export-unsigned / --broadcast-signed refuse "
@@ -4935,6 +5162,19 @@ def main(argv=None):
                         "against the signer display before approving."
                     )
                 else:
+                    # Fee cap, before any network call: broadcast-signed
+                    # spends real (testnet) funds from an already-signed
+                    # tx, so a typo'd --fee-sats is capped here just as
+                    # on the direct --broadcast path. Export-unsigned
+                    # spends nothing and is not capped; the fee is
+                    # enforced at signing (ceremony cap) and here.
+                    fee_cap = load_fee_cap()
+                    if args.fee_sats > fee_cap:
+                        raise PublisherError(
+                            f"--fee-sats {args.fee_sats} exceeds the maximum "
+                            f"broadcast fee of {fee_cap:,} sats "
+                            "(SEALRUN_BSV_MAX_FEE_SAT)"
+                        )
                     signed_hex = args.broadcast_signed.read_text(
                         encoding="utf-8"
                     ).strip()
@@ -4973,6 +5213,26 @@ def main(argv=None):
                         "mainnet spends real funds and must never happen "
                         "by default or accident"
                     )
+                if args.network == "mainnet":
+                    # Second guard, alongside the flag: the env literal
+                    # SEALRUN_BSV_MAINNET_CONFIRM. The documented
+                    # two-guard system is enforced here, not just in
+                    # the publishing-config loader nothing calls.
+                    require_mainnet_confirmation()
+                # A non-built-in endpoint decides the chain, not the
+                # --network flag: a mainnet --woc-base under testnet
+                # would broadcast real funds with no mainnet gate.
+                _require_mainnet_confirmation_for_endpoint(args)
+                # Fee cap, before any network call: a typo'd --fee-sats
+                # must not burn funds with no backstop. The cap is
+                # SEALRUN_BSV_MAX_FEE_SAT (default 10,000 sats).
+                fee_cap = load_fee_cap()
+                if args.fee_sats > fee_cap:
+                    raise PublisherError(
+                        f"--fee-sats {args.fee_sats} exceeds the maximum "
+                        f"broadcast fee of {fee_cap:,} sats "
+                        "(SEALRUN_BSV_MAX_FEE_SAT)"
+                    )
                 woc_base = args.woc_base or (
                     WOC_MAINNET_BASE if args.network == "mainnet" else WOC_TTN_BASE
                 )
@@ -4981,6 +5241,7 @@ def main(argv=None):
                     network=args.network,
                     signer=WIFSigner.from_wif(anchor_wif, network=args.network),
                     fee_sats=args.fee_sats,
+                    fee_cap_sats=fee_cap,
                     funding=FundingUTXO(
                         txid=args.funding_txid,
                         vout=args.funding_vout,

@@ -328,10 +328,15 @@ def verify_journal_against_anchor(
     When ``manifests`` and ``public_key`` are both supplied, additionally
     re-derives the anchored ``release_seq`` from bound acceptances (same
     fail-closed binding rules as creation) and requires it to equal the
-    payload's ``release_seq``. When either is omitted, the payload's
-    ``release_seq`` is returned as committed, without re-derivation —
-    the head-hash check alone does not prove the checkpoint was honestly
-    derived. Verifiers that need the full binding check must supply both.
+    payload's ``release_seq``. When either is omitted, the release_seq
+    is still checked — but only as far as it can be without the binding
+    material: the derivation runs with no manifests, which returns 0
+    when the covered range holds no acceptance and raises when it holds
+    any (fail closed, as creation does). A payload that claims a
+    non-zero ``release_seq`` over a range with no acceptances, or any
+    ``release_seq`` over a range with an unbound acceptance, is
+    therefore refused rather than returned as ``verified: True``.
+    Verifiers that need the full binding check must supply both.
     """
     fields = decode_anchor_payload(payload)
     if journal.is_symlink() or not journal.exists() or not journal.is_file():
@@ -354,13 +359,18 @@ def verify_journal_against_anchor(
             "manifests and public_key must be supplied together for "
             "binding re-verification"
         )
-    if manifests is not None:
-        rederived = _derive_release_seq(events, end_seq, manifests, public_key)
-        if rederived != fields["release_seq"]:
-            raise VerificationError(
-                f"anchor release_seq {fields['release_seq']} does not match "
-                f"the journal-derived bound release_seq {rederived}"
-            )
+    # The release_seq is always re-derived, never taken on trust: with
+    # manifests this is the full bound derivation; without them the
+    # derivation runs with no binding material, which returns 0 when
+    # the range holds no acceptance and raises when it holds any.
+    # A forged payload with the right head hash but a fabricated
+    # release_seq can therefore no longer verify as True.
+    rederived = _derive_release_seq(events, end_seq, manifests, public_key)
+    if rederived != fields["release_seq"]:
+        raise VerificationError(
+            f"anchor release_seq {fields['release_seq']} does not match "
+            f"the journal-derived bound release_seq {rederived}"
+        )
     return {
         "verified": True,
         "anchored_start_seq": fields["start_seq"],
@@ -375,9 +385,12 @@ def verify_journal_against_anchor(
         "prev_txid": fields["prev_txid"].lower(),
         "chain_inclusion_verified": False,
         # Whether the anchored release_seq was re-derived from bound
-        # acceptances (True) or returned as committed without
-        # re-derivation (False). Callers that need the full binding
-        # check must look for True here, not just "verified".
+        # acceptances against supplied signed manifests (True) or
+        # derived with no binding material (False): with no manifests
+        # the derivation still ran and still fails closed on any
+        # acceptance in range, but no signed manifest was consulted.
+        # Callers that need the full binding check must look for True
+        # here, not just "verified".
         "release_seq_rederived": manifests is not None,
     }
 

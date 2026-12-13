@@ -111,16 +111,36 @@ The balance check queries the WoC confirmed + unconfirmed balance
 endpoints for the selected network (reusing broadcast's request
 helper); unconfirmed counts, because faucet funds arrive spendable on
 receipt. Any lookup failure is "unknown", never zero: the stage stops
-fail-closed and resumable. The choice and funded state are recorded
-in the wizard-owned `keys/stage10-funding.json` (no secrets), so a
-funded address is not re-asked or re-checked on a later run and an
-unfunded one resumes at the funding wait for the recorded network.
+fail-closed and resumable, and the failure message points at the WoC
+explorer link for the address so the user can confirm funding
+out-of-band. The choice and funded state are recorded in the
+wizard-owned `keys/stage10-funding.json` (no secrets), so a funded
+address is re-checked on a later run — the record is a hint, not a
+verdict: an uncheckable balance stops, and a balance below one
+anchor's worth returns to the funding wait — while an unfunded one
+resumes at the funding wait for the recorded network. The funding
+address in the record is cross-checked against the anchor address on
+read, so a hand-edited record pairing the state with an arbitrary
+address is treated as no record at all.
+Mainnet funding is NOT collected in this build: the signer refuses
+mainnet unconditionally and no mainnet signer config can be created,
+so choosing mainnet stops the stage with that stated, before any
+funding is asked for and with nothing recorded. When mainnet signing
+lands, the mainnet branch returns with its confirmation screen and
+suggested funding (10,000 sats, ~20 anchors).
 Note for live testing: WoC-TTN's confirmed/balance endpoint returned
 HTTP 500 for an address with no history on 2026-12-13, in line with
 its known-broken address index — if the lookup stays unavailable on
 TTN, the stage cannot complete there until the endpoint answers.
 
 ### Stage 11 — First anchor (ceremony)
+
+> Not built yet. The wizard currently ends at the end of stage 10
+> ("funded") and says so plainly, with the manual next step
+> (`sealrun anchor-payload`, then the `sealrun signer expect` /
+> `sealrun signer sign` ceremony, then broadcast). This section is the
+> design for the slice that builds it.
+
 - Wizard prepares the unsigned anchor tx: payload = current journal head,
   change back to the anchor address, fee within cap.
 - Show the decoded tx in plain language: what is being anchored (journal

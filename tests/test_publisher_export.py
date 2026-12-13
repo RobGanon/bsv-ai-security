@@ -507,6 +507,7 @@ def test_cli_export_writes_unsigned_hex_and_prints_summary(
         "--funding-vout", str(FUNDING_VOUT),
         "--change-address", TEST_ADDRESS,
         "--woc-base", "https://woc.example",
+        "--confirm-mainnet",
     ])
     assert rc == 0
     unsigned_hex = out_file.read_text().strip()
@@ -574,6 +575,7 @@ def test_cli_broadcast_signed_broadcasts_and_records(
         "--funding-vout", str(FUNDING_VOUT),
         "--change-address", TEST_ADDRESS,
         "--woc-base", "https://woc.example",
+        "--confirm-mainnet",
     ]) == 0
     signed_hex = _sign(unsigned_file.read_text().strip())
     expected_txid = parse_tx(bytes.fromhex(signed_hex)).txid()
@@ -587,6 +589,7 @@ def test_cli_broadcast_signed_broadcasts_and_records(
         "--funding-vout", str(FUNDING_VOUT),
         "--change-address", TEST_ADDRESS,
         "--woc-base", "https://woc.example",
+        "--confirm-mainnet",
     ])
     assert rc == 0
     store = json.loads(record_path.read_text())
@@ -617,3 +620,91 @@ def test_export_payload_summary_matches_decoded_record(tmp_path):
     result = _export(_publisher(tmp_path), woc)
     decoded = decode_anchor_payload(bytes.fromhex(result["record"]["payload_hex"]))
     assert result["payload"] == decoded
+
+
+def test_cli_export_explicit_woc_base_needs_confirm(tmp_path, monkeypatch, capsys):
+    # B2: the offline-signing modes refuse mainnet, but a mainnet
+    # --woc-base under --network testnet would still broadcast real
+    # funds — so a non-built-in base needs --confirm-mainnet here too.
+    from sealrun import cli as cli_mod
+
+    journal = _journal(tmp_path)
+    monkeypatch.delenv("ANCHOR_WIF", raising=False)
+    rc = cli_mod.main([
+        "publish",
+        "--journal", str(journal),
+        "--anchor-record", str(tmp_path / "anchors.json"),
+        "--export-unsigned", str(tmp_path / "unsigned.hex"),
+        "--funding-txid", FUNDING_TXID,
+        "--change-address", TEST_ADDRESS,
+        "--woc-base", "https://woc.example",
+    ])
+    assert rc == 1
+    # The refusal must be the endpoint-confirmation guard, not some
+    # later failure (a missing file would also return 1).
+    assert "--confirm-mainnet" in capsys.readouterr().err
+
+
+def test_cli_broadcast_signed_explicit_woc_base_needs_confirm(
+    tmp_path, monkeypatch, capsys
+):
+    from sealrun import cli as cli_mod
+
+    journal = _journal(tmp_path)
+    monkeypatch.delenv("ANCHOR_WIF", raising=False)
+    rc = cli_mod.main([
+        "publish",
+        "--journal", str(journal),
+        "--anchor-record", str(tmp_path / "anchors.json"),
+        "--broadcast-signed", str(tmp_path / "signed.hex"),
+        "--funding-txid", FUNDING_TXID,
+        "--change-address", TEST_ADDRESS,
+        "--woc-base", "https://woc.example",
+    ])
+    assert rc == 1
+    # Same guard, same error: the missing signed.hex must not be the
+    # reason for the refusal.
+    assert "--confirm-mainnet" in capsys.readouterr().err
+
+
+def test_cli_broadcast_signed_fee_cap(tmp_path, monkeypatch, capsys):
+    # Review follow-up on B3: the fee cap is uniform across broadcast
+    # paths — broadcast-signed refuses a typo'd --fee-sats just as the
+    # direct --broadcast path does, before any network call.
+    from sealrun import cli as cli_mod
+    from sealrun import broadcast as broadcast_mod
+
+    journal = _journal(tmp_path)
+    record_path = tmp_path / "anchors.json"
+    unsigned_file = tmp_path / "unsigned.hex"
+    signed_file = tmp_path / "signed.hex"
+    woc = _FakeWoC()
+    monkeypatch.setattr(broadcast_mod, "_urllib_request", woc.request)
+    monkeypatch.delenv("ANCHOR_WIF", raising=False)
+    assert cli_mod.main([
+        "publish",
+        "--journal", str(journal),
+        "--anchor-record", str(record_path),
+        "--export-unsigned", str(unsigned_file),
+        "--funding-txid", FUNDING_TXID,
+        "--funding-vout", str(FUNDING_VOUT),
+        "--change-address", TEST_ADDRESS,
+        "--woc-base", "https://woc.example",
+        "--confirm-mainnet",
+    ]) == 0
+    signed_hex = _sign(unsigned_file.read_text().strip())
+    signed_file.write_text(signed_hex)
+    rc = cli_mod.main([
+        "publish",
+        "--journal", str(journal),
+        "--anchor-record", str(record_path),
+        "--broadcast-signed", str(signed_file),
+        "--funding-txid", FUNDING_TXID,
+        "--funding-vout", str(FUNDING_VOUT),
+        "--change-address", TEST_ADDRESS,
+        "--fee-sats", "10001",
+        "--woc-base", "https://woc.example",
+        "--confirm-mainnet",
+    ])
+    assert rc == 1
+    assert "exceeds the maximum broadcast fee" in capsys.readouterr().err

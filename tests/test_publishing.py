@@ -2,7 +2,9 @@ import pytest
 
 from sealrun.publishing import (
     PublishingConfigurationError,
+    load_fee_cap,
     load_publishing_config,
+    require_mainnet_confirmation,
 )
 
 
@@ -113,3 +115,26 @@ def test_invalid_fee_policy_is_rejected(variable, value):
             "SEALRUN_BSV_PROVIDER_URL": "https://provider.example/api",
             variable: value,
         })
+
+
+def test_require_mainnet_confirmation_needs_the_literal():
+    # B1: the env guard is a live check on its own, not only inside
+    # load_publishing_config (which the broadcast path never calls).
+    with pytest.raises(PublishingConfigurationError, match="confirm"):
+        require_mainnet_confirmation({})
+    with pytest.raises(PublishingConfigurationError, match="confirm"):
+        require_mainnet_confirmation({"SEALRUN_BSV_MAINNET_CONFIRM": "yes"})
+    require_mainnet_confirmation(
+        {"SEALRUN_BSV_MAINNET_CONFIRM": "I_UNDERSTAND_MAINNET_RISK"}
+    )
+
+
+def test_load_fee_cap_default_and_override():
+    # B3: the broadcast fee cap. Default 10,000; overridable; a bad
+    # value is a configuration error, not a silent default.
+    assert load_fee_cap({}) == 10_000
+    assert load_fee_cap({"SEALRUN_BSV_MAX_FEE_SAT": "2000"}) == 2000
+    with pytest.raises(PublishingConfigurationError):
+        load_fee_cap({"SEALRUN_BSV_MAX_FEE_SAT": "0"})
+    with pytest.raises(PublishingConfigurationError):
+        load_fee_cap({"SEALRUN_BSV_MAX_FEE_SAT": "not-an-int"})

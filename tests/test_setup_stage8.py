@@ -355,7 +355,7 @@ def test_stage8_continue_generates_fresh_real_key_and_relaunches(
     assert f"real public key {real_public_key.hex()}" in output
     assert "Stage 8 journal: " in output
     assert "journal.jsonl" in output
-    assert "Anchoring: NOT PERFORMED — it is not built yet" in output
+    assert "Anchoring: NOT PERFORMED — this wizard run stops before anchoring" in output
     # No private material is ever printed.
     assert real_private.read_text(encoding="utf-8").strip() not in output
     assert (

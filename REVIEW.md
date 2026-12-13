@@ -205,7 +205,13 @@ still in progress.
   The ceremony's other hard rules (single input, payload
   binding to the journal head, change back to the anchor
   address, one transaction per approval) are enforced from the
-  transaction and the journal, not from the config. A
+  transaction and the config, not from the journal — the signer
+  never reads the journal. (The expectation itself is chained to
+  the last signed anchor in the signer audit log: a new
+  `signer expect` must continue from the last signed txid, and a
+  funding UTXO that spends it must match its recorded change
+  value; every expectation change is logged as
+  `expectation_changed`.) A
   command-line `--expected-payload` at sign time is an override
   of the recorded expectation and now requires the explicit
   `--override-expected` acknowledgment flag (A9).

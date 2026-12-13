@@ -11,6 +11,7 @@ import hmac
 import json
 import os
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -1528,3 +1529,194 @@ def test_a28_truncated_log_is_detected(env):
     log_path.write_bytes(raw[:-10])  # cut the last entry mid-line, no newline
     verdict = signer_cli.verify_signer_audit_log(env["config_path"])
     assert verdict["verified"] is False
+
+
+# --- B4/B5: expectation chained to the last signed anchor -----------------
+
+
+def _sign_once_with_change(env):
+    """Run one happy-path signing; return (signed_txid, change_value)."""
+    tx = _unsigned_tx(env)
+    input_fn, getpass_fn = _auth_fns(env)
+    signed_hex = sign_flow(
+        env["config_path"], tx.serialize().hex(),
+        expected_payload_hex=env["payload"].hex(),
+        input_fn=input_fn, getpass_fn=getpass_fn,
+        output_fn=lambda s: None, time_fn=lambda: FIXED_TIME,
+    )
+    signed = parse_tx(bytes.fromhex(signed_hex))
+    change = [o.value for o in signed.outputs if o.script[0] != 0x6A]
+    return signed.txid(), change[0] if change else None
+
+
+def test_signed_audit_entry_records_change_value_and_fee(env):
+    # B4: the signed entry carries the change output + fee, so the
+    # next expectation can be chained against real values.
+    signed_txid, change = _sign_once_with_change(env)
+    assert change == UTXO_VALUE - FEE
+    signed_entries = [
+        e for e in _log_entries(env) if e["decision"] == "signed"
+    ]
+    assert len(signed_entries) == 1
+    assert signed_entries[0]["txid"] == signed_txid
+    assert signed_entries[0]["change_value_sats"] == UTXO_VALUE - FEE
+    assert signed_entries[0]["fee_sats"] == FEE
+
+
+def test_set_expectation_chains_to_last_signed_anchor(env):
+    # B5: the next prev_txid must equal the last signed anchor's txid.
+    signed_txid, change = _sign_once_with_change(env)
+    with pytest.raises(SignerError, match="last signed anchor"):
+        set_expectation(env["config_path"], prev_txid="22" * 32,
+                        utxo_txid=signed_txid, utxo_vout=1,
+                        utxo_value=change)
+    # Continuing from the signed anchor is accepted.
+    set_expectation(env["config_path"], prev_txid=signed_txid,
+                    utxo_txid=signed_txid, utxo_vout=1,
+                    utxo_value=change)
+    assert load_config(env["config_path"])["expected_prev_txid"] == signed_txid
+
+
+def test_set_expectation_rejects_deflated_utxo_value(env):
+    # B4: the funding UTXO is the previous anchor's change output, so
+    # its recorded value must equal the recorded change value — a
+    # deflated value that would understate the real fee is refused.
+    signed_txid, change = _sign_once_with_change(env)
+    with pytest.raises(SignerError, match="change output"):
+        set_expectation(env["config_path"], prev_txid=signed_txid,
+                        utxo_txid=signed_txid, utxo_vout=1,
+                        utxo_value=change - 1000)
+    # The exact change value is accepted.
+    set_expectation(env["config_path"], prev_txid=signed_txid,
+                    utxo_txid=signed_txid, utxo_vout=1,
+                    utxo_value=change)
+
+
+def test_set_expectation_chains_on_legacy_signed_entry_txid_only(env):
+    # Entries signed before change values were recorded carry no
+    # change_value_sats: the txid chain check still applies, the
+    # value check is skipped.
+    log_path = env["dir"] / "audit.jsonl"
+    log_path.write_text(json.dumps({
+        "decision": "signed", "txid": "33" * 32,
+        "reason": "signed after approval",
+    }) + "\n", encoding="utf-8")
+    with pytest.raises(SignerError, match="last signed anchor"):
+        set_expectation(env["config_path"], prev_txid="22" * 32,
+                        utxo_txid="33" * 32, utxo_vout=0,
+                        utxo_value=12345)
+    # Any value is accepted when the last signed entry records none.
+    set_expectation(env["config_path"], prev_txid="33" * 32,
+                    utxo_txid="33" * 32, utxo_vout=0, utxo_value=12345)
+    assert load_config(env["config_path"])["expected_prev_txid"] == "33" * 32
+
+
+def test_set_expectation_rejects_mismatched_payload_prev_txid(env):
+    # L-C3: the payload's embedded prev_txid must equal --prev-txid.
+    payload = encode_anchor_payload(
+        head_hash="cd" * 32, start_seq=6, end_seq=6, release_seq=0,
+        prev_txid="44" * 32)
+    with pytest.raises(SignerError, match="does not match --prev-txid"):
+        set_expectation(env["config_path"], prev_txid="55" * 32,
+                        utxo_txid="44" * 32, utxo_vout=1,
+                        utxo_value=98_000,
+                        expected_payload_hex=payload.hex())
+
+
+def test_set_expectation_logs_expectation_changed(env):
+    # L-C1: an expectation change leaves an audit trail (old vs new).
+    new_payload = encode_anchor_payload(
+        head_hash="cd" * 32, start_seq=6, end_seq=6, release_seq=0,
+        prev_txid="44" * 32)
+    set_expectation(env["config_path"], prev_txid="44" * 32,
+                    utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000,
+                    expected_payload_hex=new_payload.hex())
+    entries = [
+        e for e in _log_entries(env) if e["decision"] == "expectation_changed"
+    ]
+    assert len(entries) == 1
+    assert entries[0]["old"]["prev_txid"] == PREV_TXID
+    assert entries[0]["old"]["utxo"]["value"] == UTXO_VALUE
+    assert entries[0]["new"]["prev_txid"] == "44" * 32
+    assert entries[0]["new"]["utxo"]["value"] == 98_000
+    assert entries[0]["new"]["payload_hex"] == new_payload.hex()
+
+
+def test_check_hard_rules_refuses_two_change_outputs(env):
+    # Review follow-up on B4: the recorded change value is the single
+    # non-OP_RETURN output. That is exact, not an assumption: the
+    # output-count rule caps the tx at 2 outputs and decode_op_return
+    # requires exactly one OP_RETURN output, so a second change output
+    # cannot exist — an OP_RETURN + 2 change tx has 3 outputs and is
+    # refused here, before any approval.
+    tx = _unsigned_tx(
+        env,
+        extra_outputs=(
+            TxOut(
+                1000,
+                build_p2pkh_script_for_address(env["addr"], "testnet"),
+            ),
+        ),
+    )
+    assert len(tx.outputs) == 3
+    with pytest.raises(Refusal, match="1-2 outputs"):
+        check_hard_rules(tx, env["config"], env["payload"].hex())
+
+
+def test_set_expectation_records_chain_reset_when_log_missing(env):
+    # Review follow-up on B4: a missing/empty log while an expectation
+    # was already recorded must not silently reset the chain to
+    # genesis. The fresh log opens with a chain_reset entry naming
+    # the old expectation, so any later auditor sees history was lost
+    # here; the expectation change itself still lands.
+    assert not (env["dir"] / "audit.jsonl").exists()
+    set_expectation(env["config_path"], prev_txid="44" * 32,
+                    utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000)
+    entries = _log_entries(env)
+    assert entries[0]["decision"] == "chain_reset"
+    assert entries[0]["old_prev_txid"] == PREV_TXID
+    assert entries[1]["decision"] == "expectation_changed"
+    # A second change, with the log now present, adds no reset.
+    set_expectation(env["config_path"], prev_txid="55" * 32,
+                    utxo_txid="55" * 32, utxo_vout=1, utxo_value=97_000)
+    entries = _log_entries(env)
+    assert [e["decision"] for e in entries] == [
+        "chain_reset", "expectation_changed", "expectation_changed",
+    ]
+
+
+def test_set_expectation_no_chain_reset_on_fresh_signer(env):
+    # No prior expectation (init_signer state): a missing log is
+    # genuine genesis, not a reset — no marker is recorded.
+    config = dict(env["config"])
+    config["expected_prev_txid"] = None
+    config["expected_utxo"] = None
+    config["expected_payload_hex"] = None
+    env["config_path"].write_text(json.dumps(config), encoding="utf-8")
+    set_expectation(env["config_path"], prev_txid="44" * 32,
+                    utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000)
+    entries = _log_entries(env)
+    assert [e["decision"] for e in entries] == ["expectation_changed"]
+
+
+def test_init_signer_relative_config_resolves_log_next_to_config(tmp_path, monkeypatch):
+    # Review follow-up: init_signer stored log_file as
+    # config_path.parent / name, which double-prefixes when the config
+    # was created with a relative path ("state" + "state/..." =
+    # "state/state/...") and every log append fails to open it. The
+    # stored value is now the bare filename, resolved against the
+    # config's directory — so init + expect work from a relative path.
+    monkeypatch.chdir(tmp_path)
+    config_path = Path("state/signer.json")
+    key_path = Path("state/anchor-key.txt")
+    config_path.parent.mkdir()
+    init_signer(config_path, key_path,
+                input_fn=lambda p: "operator",
+                getpass_fn=lambda p: "correct horse battery staple",
+                output_fn=lambda s: None)
+    assert load_config(config_path)["log_file"] == "signer-audit.jsonl"
+    set_expectation(config_path, prev_txid="44" * 32,
+                    utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000)
+    assert (tmp_path / "state" / "signer-audit.jsonl").exists()
+    assert not (tmp_path / "state" / "state").exists()
+    assert load_config(config_path)["expected_prev_txid"] == "44" * 32

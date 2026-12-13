@@ -131,3 +131,13 @@ Dec 12, 2026 triage batches — see the fixed table above. A21–A24,
 A27–A30 and A31–A36, A38 were fixed in the Dec 12, 2026 batch-three
 triage — see the batch-3 section above. A25 is an accepted documented
 limitation, not a fix — see the batch-3 section above.)
+
+## Open code-scanning alerts (CodeQL default setup)
+
+- **Alert #1 — judged WON'T-FIX (Dec 13, 2026):** deliberate one-time
+  TOTP-secret print in `sealrun/signer_cli.py::init_signer`. The secret
+  is shown once for authenticator-app enrollment by design; the file
+  imports no `logging`, so the print cannot leak through a logger. The
+  wizard path shows the secret once via the otpauth:// URI instead.
+  Tracked here so the open alert is visible in the repo, not only in
+  the Security tab.

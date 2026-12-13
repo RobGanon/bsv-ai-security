@@ -292,6 +292,34 @@ cache on storage the child and its uid cannot write, and treat an
 external record of the latest anchored checkpoint as the high-water
 mark when that threat is in scope.
 
+The intermediate case needs no cache deletion and no reset to
+checkpoint 0: truncate the journal to an earlier anchored prefix
+(e.g. the release-5 acceptance at end_seq 3, when the journal also
+holds a release-10 acceptance at end_seq 8) **and** truncate the
+cache to the release-5 record only. Both files stay internally valid
+— the hash chain verifies, the head hash matches seq 3, the
+checkpoint over the truncated prefix is 5 — and the v2 launch
+accepts a release-5 manifest that the pre-truncation checkpoint
+(10) would have refused. New events then append after the truncated
+prefix, forking history silently; the fork is visible only to
+someone who compares against the old anchor chain, which the offline
+v2 launch never consults. The remedy is the same external
+high-water mark: obtain the latest anchor set from an independent
+source (the on-chain anchor chain) and re-run bootstrap with that
+set before trusting a local checkpoint after any suspected rewrite.
+Re-running bootstrap with the anchors already on hand does not help:
+bootstrap authenticates only the anchors it receives and cannot
+detect a shorter set.
+
+The checkpoint is a minimum floor, not an adoption gate. A v2 launch
+refuses only when the minimum or the manifest sequence is *below* the
+checkpoint; it never requires the launched manifest to have been
+accepted. A signed-but-never-adopted manifest (seq at or above the
+checkpoint) launches and is recorded as a completed v2 run — launch
+does not prove adoption. Adoption is a separate operator act recorded
+only by `manifest_accepted`, and the journal never links a `v2_launch`
+event to an acceptance.
+
 **Residual of the first-launch exception.** Deleting the cache **and**
 truncating the journal together could reset a started deployment to
 checkpoint 0: with no cache and no nonce-bearing v2 event left, the
@@ -315,6 +343,13 @@ Stated plainly, because a launcher that overclaims is worse than none:
   a swap of a *directory* component between the manifest's per-component
   walk and the open is not closed here. Closing it fully needs opening
   each component with `O_NOFOLLOW`.
+- **The checkpoint-cache path's parent directories are not verified.**
+  The cache file itself is opened with `O_NOFOLLOW`, but a symlinked
+  ancestor directory could redirect where the cache lives. The
+  privileged paths the cache feeds are guarded by the isolation
+  predicate (see "Privileged paths" above), which limits what a
+  redirected cache can do, but the parent check itself is not built.
+  Tracked as an open item in STATUS.md.
 - **With `--no-seal`, in-place mutation wins.** Descriptors pin the
   inode, not the bytes; sealing (the default) is the fix. An unsealed
   launch prints a warning to stderr at launch time.
@@ -322,3 +357,11 @@ Stated plainly, because a launcher that overclaims is worse than none:
   different, unverified file by its own path is outside the launcher's
   reach. The launcher guarantees what *it* hands over is verified, not
   that the child uses only those descriptors.
+- **The command and prompt are not part of the verified manifest.** The
+  manifest binds the listed artifacts only. The command and its
+  arguments are never re-hashed or refused: a run with a swapped prompt
+  against byte-identical verified artifacts verifies and launches
+  exactly like the intended run. A v2 journal fingerprints argv, so a
+  swapped inline argument is recorded there (never re-checked); prompt
+  text read from a file or stdin is not recorded anywhere. Stdin is
+  inherited. The launch receipt says so plainly.

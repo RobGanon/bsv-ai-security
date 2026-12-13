@@ -599,7 +599,7 @@ def test_setup_self_check_report_covers_completed_run_without_private_material(
     assert "the wizard did not sign" in output
     assert "Stage 6: VERIFIED with 1 artifact(s)" in output
     assert "Stage 7: launched with child uid=1000, gid=1000" in output
-    assert "Anchoring: NOT PERFORMED — it is not built yet" in output
+    assert "Anchoring: NOT PERFORMED — this wizard run stops before anchoring" in output
     assert "journal.jsonl — seeded checkpoint 0" in output
     assert private_material not in output
 
@@ -1736,6 +1736,35 @@ def test_setup_stage5_rejects_unrefreshed_existing_signed_manifest(
     assert "NOT VERIFIED." not in output.out
 
 
+def test_setup_stage5_touch_alone_is_not_a_refresh(
+    tmp_path, monkeypatch, capsys
+):
+    # L-W8: the refresh check compares content hashes, not
+    # (mtime, size). Rewriting the signed manifest with identical
+    # bytes — a touch in substance, new mtime — must still be
+    # rejected: under the old mtime check it would have passed as
+    # "refreshed" without any new signature.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    signed_path = tmp_path / "state" / "manifest.signed.json"
+    signed_path.parent.mkdir()
+    existing = b'{"existing": "signed manifest"}\n'
+    signed_path.write_bytes(existing)
+
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1", "yes"],
+        signed_manifest_bytes=lambda: existing,
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert signed_path.read_bytes() == existing
+    assert "signed manifest was not refreshed" in output.err
+    assert "Signed manifest received:" not in output.out
+
+
 _PROGRESS_CHECKLIST_LINES = (
     "[ ] 1. Environment — Python, pip, SealRun installed",
     "[ ] 2. Keys — demo keypair",
@@ -1744,6 +1773,9 @@ _PROGRESS_CHECKLIST_LINES = (
     "[ ] 5. Manual signing — you sign in a second terminal",
     "[ ] 6. Verification — signature and artifact hashes",
     "[ ] 7. First verified launch",
+    "[ ] 8. Real manifest key — real keypair, re-seal, real launch",
+    "[ ] 9. Anchor identity — signer config, TOTP enrollment",
+    "[ ] 10. Network choice and funding — testnet faucet or mainnet funding",
 )
 
 
@@ -1760,7 +1792,7 @@ def test_setup_progress_display_shows_checklist_and_one_tick_per_stage(
 
     output = capsys.readouterr()
     assert result == 0
-    assert output.out.count("SealRun setup — 7 stages") == 1
+    assert output.out.count("SealRun setup — 10 stages") == 1
     for line in _PROGRESS_CHECKLIST_LINES:
         assert output.out.count(line) == 1
     # No upfront sudo preflight: Stages 1-6 run unprivileged, and only
@@ -1803,7 +1835,7 @@ def test_setup_progress_display_marks_failing_stage_and_stops(
 
     output = capsys.readouterr()
     assert result == 1
-    assert output.out.count("SealRun setup — 7 stages") == 1
+    assert output.out.count("SealRun setup — 10 stages") == 1
     assert "[>] 1. Environment ..." in output.out
     assert "[✓] 1. Environment —" in output.out
     assert "[>] 2. Keys ..." in output.out

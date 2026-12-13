@@ -295,20 +295,20 @@ def test_verify_with_binding_rejects_mismatched_checkpoint(tmp_path):
         verify_journal_against_anchor(journal, forged, manifests, key.pubkey_compressed())
 
 
-def test_verify_without_binding_inputs_keeps_head_check_only(tmp_path):
-    # Backward compat: without manifests + key, verify checks the head
-    # hash only (documented) and does not re-derive the checkpoint.
+def test_verify_without_binding_inputs_fails_closed_with_acceptances(tmp_path):
+    # B11: without manifests + key, verify no longer returns verified:
+    # True over an acceptance-bearing range (head check only). The
+    # release_seq derivation runs with no binding material and fails
+    # closed on any acceptance in range, as creation does.
     journal = tmp_path / "audit.jsonl"
     key = PrivKey.generate()
     manifests = []
     _accept(journal, key, manifests, 4, "release-4")
     result = _anchor(journal, key, manifests)
-    assert (
+    with pytest.raises(VerificationError, match="without manifests"):
         verify_journal_against_anchor(
             journal, bytes.fromhex(result["payload_hex"])
-        )["verified"]
-        is True
-    )
+        )
     with pytest.raises(VerificationError):
         verify_journal_against_anchor(
             journal, bytes.fromhex(result["payload_hex"]), manifests, None

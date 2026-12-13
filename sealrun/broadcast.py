@@ -170,6 +170,7 @@ class WoCBroadcaster:
         network: str = "testnet",
         signer: Signer,
         fee_sats: int = 500,
+        fee_cap_sats: int | None = None,
         funding: FundingUTXO,
         request_fn: RequestFn | None = None,
     ) -> None:
@@ -177,6 +178,7 @@ class WoCBroadcaster:
         self.base_url = validate_woc_network_base(base_url, self.network)
         self.signer = signer
         self.fee_sats = fee_sats
+        self.fee_cap_sats = fee_cap_sats
         self.funding = funding
         self._request = request_fn or _urllib_request
 
@@ -221,6 +223,20 @@ class WoCBroadcaster:
             signer=self.signer,
             network=self.network,
         )
+        if self.fee_cap_sats is not None:
+            # The cap is on the fee actually paid, not the fee
+            # requested: sub-dust change is absorbed into the fee by
+            # the builder, so a requested fee at the cap can still pay
+            # up to 545 sats over it. Refuse before submitting.
+            actual_fee = funding.value - sum(
+                out.value for out in tx.outputs
+            )
+            if actual_fee > self.fee_cap_sats:
+                raise BroadcastError(
+                    f"actual fee {actual_fee} sats exceeds the fee cap "
+                    f"of {self.fee_cap_sats:,} sats (dust change absorbed "
+                    "into the fee)"
+                )
         tx_hex = tx.serialize().hex()
         txid = post_raw_tx(self.base_url, tx_hex, self._request,
                            local_txid=tx.txid())

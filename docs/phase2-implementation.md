@@ -1,5 +1,15 @@
 # Phase 2 local anchor payload: current implementation
 
+> Status note (Dec 13, 2026): the payload-encoder and journal-comparison
+> sections below still describe the implementation. The
+> Publisher/broadcaster sections were written when no broadcaster existed
+> and have been corrected in place: `WoCBroadcaster` now broadcasts on
+> WoC (testnet and mainnet), three anchors are confirmed on-chain, and
+> SPV / BUMP / BEEF / header-chain / anchor-signature verification is
+> implemented. For the current anchoring state see
+> [anchoring-protocol.md](anchoring-protocol.md) and
+> [guided-anchoring-flow.md](guided-anchoring-flow.md).
+
 The first Phase 2 implementation adds the protocol payload encoder/decoder and
 local journal comparison. It follows the 84-byte payload layout in
 [anchoring-protocol.md](anchoring-protocol.md).
@@ -197,10 +207,14 @@ Never put event details, prompts, model bytes, secrets, or private keys on-chain
 ## Publisher: anchor-on-release + scheduled checkpoints
 
 `sealrun.publisher.Publisher` turns the design above into running code.
-Broadcast stays **disabled by default** and no real broadcaster exists in
-this build: the publisher prepares anchor payloads and records them
-locally. Nothing is signed, spent, or sent to any network unless the
-operator explicitly enables broadcast *and* supplies a broadcaster.
+Broadcast stays **disabled by default** (dry-run unless `--broadcast` is
+passed) and is an explicit opt-in: a real broadcaster exists
+(`sealrun.broadcast.WoCBroadcaster`, WoC testnet and mainnet), and
+broadcasting requires `ANCHOR_WIF` in the environment plus
+`--funding-txid`; mainnet additionally requires `--confirm-mainnet` and
+the `SEALRUN_BSV_MAINNET_CONFIRM` env literal. The publisher prepares
+anchor payloads and records them locally; nothing is signed, spent, or
+sent to any network unless the operator explicitly enables broadcast.
 
 ```bash
 # One scheduler tick (dry-run): anchor if a release landed or the interval elapsed.
@@ -216,9 +230,10 @@ sealrun publish --journal demo/audit.jsonl --anchor-record demo/anchors.json \
   --manifest-dir demo/manifests --public-key demo/public.pub
 ```
 
-`--broadcast` is an explicit opt-in that fails closed: no broadcast
-adapter exists in this build, so requesting it without a broadcaster is
-refused rather than silently dropped.
+`--broadcast` is an explicit opt-in that fails closed: requesting it
+without `ANCHOR_WIF` / `--funding-txid` (and, on mainnet, without
+`--confirm-mainnet` and the env literal) is refused rather than
+silently dropped.
 
 ### Triggers
 
@@ -248,8 +263,11 @@ the last anchor instead of re-anchoring the same range:
 
 - `pending` — payload prepared, not broadcast (the default state).
 - `broadcast` — submitted via a broadcaster, txid recorded. Inclusion
-  is still **confirmed-unknown**: no SPV/Merkle verifier exists yet,
-  so the store never claims `confirmed`.
+  is **confirmed-unknown** unless an inclusion check was applied:
+  SPV / BUMP / BEEF / header-chain verification is implemented
+  (`sealrun.spv`), and `anchor-chain-verify --spv` / `--bump-file` /
+  `--beef-file` folds the outcome into the result; without one of
+  those, the store never claims `confirmed`.
 - `superseded` — a prepared anchor for an older head, replaced when
   the head advanced before anything was broadcast. It stays in the
   store for audit; it anchors nothing on-chain.
@@ -289,12 +307,22 @@ a path that exists but is not a directory is a misconfiguration.
 
 ### What remains
 
-- Real broadcast: transaction construction, signing, fee funding, and a
-  `PublisherAdapter`-based broadcaster behind the explicit opt-in, plus
-  tBSV to fund a testnet anchor (both known testnet faucets were dead
-  at last check — no funding is attempted by this code).
+- Mainnet signing through the offline ceremony (the signer refuses
+  mainnet in this build; stage 10 does not collect mainnet funding
+  until a mainnet signer config exists), and the guided first anchor
+  (stages 11–12, `sealrun anchor`) — see
+  [guided-anchoring-flow.md](guided-anchoring-flow.md).
+- The highest anchored `release_seq` is recorded per anchor and
+  persisted as a durable rollback checkpoint by
+  `sealrun checkpoint-bootstrap` (the checkpoint cache); comparing it
+  against a trusted manifest policy at verify time is the v2 launch
+  checkpoint check.
+
+The following items from the original build are done and no longer open:
+
+- Real broadcast: transaction construction, signing, fee funding, and
+  a WoC broadcaster behind the explicit opt-in (`WoCBroadcaster`),
+  funded from the TTN faucet on testnet (verified live Dec 13, 2026).
 - SPV verification: Merkle-proof / header-chain / confirmation checks
-  before any anchor may be reported `confirmed`.
-- The highest anchored `release_seq` is recorded per anchor but not yet
-  persisted as a durable rollback checkpoint compared against a trusted
-  manifest policy at verify time.
+  (SPV, BUMP, BEEF, header chain, anchor signature) before any anchor
+  may be reported `confirmed`.

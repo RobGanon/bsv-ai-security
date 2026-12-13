@@ -292,6 +292,31 @@ cache on storage the child and its uid cannot write, and treat an
 external record of the latest anchored checkpoint as the high-water
 mark when that threat is in scope.
 
+The intermediate case needs no cache deletion and no reset to
+checkpoint 0: truncate the journal to an earlier anchored prefix
+(e.g. the release-5 acceptance at end_seq 3, when the journal also
+holds a release-10 acceptance at end_seq 8) **and** truncate the
+cache to the release-5 record only. Both files stay internally valid
+— the hash chain verifies, the head hash matches seq 3, the
+checkpoint over the truncated prefix is 5 — and the v2 launch
+accepts a release-5 manifest that the pre-truncation checkpoint
+(10) would have refused. New events then append after the truncated
+prefix, forking history silently; the fork is visible only to
+someone who compares against the old anchor chain, which the offline
+v2 launch never consults. The remedy is the same external
+high-water mark: re-run bootstrap / compare against the on-chain
+anchor chain before trusting a local checkpoint after any suspected
+rewrite.
+
+The checkpoint is a minimum floor, not an adoption gate. A v2 launch
+refuses only when the minimum or the manifest sequence is *below* the
+checkpoint; it never requires the launched manifest to have been
+accepted. A signed-but-never-adopted manifest (seq at or above the
+checkpoint) launches and is recorded as a completed v2 run — launch
+does not prove adoption. Adoption is a separate operator act recorded
+only by `manifest_accepted`, and the journal never links a `v2_launch`
+event to an acceptance.
+
 **Residual of the first-launch exception.** Deleting the cache **and**
 truncating the journal together could reset a started deployment to
 checkpoint 0: with no cache and no nonce-bearing v2 event left, the
@@ -322,3 +347,11 @@ Stated plainly, because a launcher that overclaims is worse than none:
   different, unverified file by its own path is outside the launcher's
   reach. The launcher guarantees what *it* hands over is verified, not
   that the child uses only those descriptors.
+- **The command and prompt are not part of the verified manifest.** The
+  manifest binds the listed artifacts only. The command and its
+  arguments are fingerprinted in the v2 journal, never re-hashed or
+  refused: a run with a swapped prompt (inline argv, stdin, or a file
+  the child reads by its own path) against byte-identical verified
+  artifacts verifies, launches, and receipts exactly like the intended
+  run. Stdin is inherited and recorded nowhere. The launch receipt
+  says so plainly.

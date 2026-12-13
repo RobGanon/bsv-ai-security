@@ -24,7 +24,9 @@ sealrun command is the real one you would use with a real model.
 pip install -e .
 ```
 
-## Guided setup (Stages 1–7)
+## Guided setup (Stages 1–10)
+
+Start the wizard as the privileged launcher:
 
 Start the wizard as the privileged launcher:
 
@@ -75,8 +77,8 @@ sudo sealrun manifest-sign \
 
 Run this command yourself; Stage 5 will not run it or access the private
 key. If `state/manifest.signed.json` already exists, the wizard requires
-explicit approval before showing the command and checks that its mtime or
-size changed before handing it off. After you confirm that signing
+explicit approval before showing the command and checks that its contents
+changed (by hash) before handing it off. After you confirm that signing
 succeeded, setup checks that the signed manifest exists and is nonempty
 and readable, then hands off its path as **not verified**.
 Stage 5 does not validate the JSON or signature; Stage 6 verifies the
@@ -108,8 +110,35 @@ Every setup exit prints a self-check report, including stopped runs. It
 summarizes the checks and stages that actually ran, the key and artifact
 metadata, manifest/signing status, verification and launch results, and
 journal status. It never prints private key material and does not perform
-additional setup actions. Anchoring is always reported as not performed;
-anchoring is not built yet.
+additional setup actions. Anchoring is reported as not performed by the
+wizard run itself: the first anchor is a separate step (see below).
+
+## Stages 8–10 — real keys and anchoring setup
+
+After the demo launch (Stage 7), the wizard offers to continue with real
+keys instead of stopping at the demo. See
+[`docs/guided-anchoring-flow.md`](guided-anchoring-flow.md) for the full
+design; in short:
+
+- **Stage 8** generates a fresh real manifest signing keypair on this
+  machine, shows its key ID for you to type back as backup proof,
+  re-seals the artifacts with the real key, and runs a first real launch.
+  The demo keys and demo journal are archived, never promoted.
+- **Stage 9** creates the anchor signing ceremony's config and anchor key
+  (username, password, authenticator-app TOTP enrollment with a proof
+  code), testnet only. The wizard never reads the anchor key file.
+- **Stage 10** asks which network the anchor lives on and checks funding
+  for the anchor address: testnet (default) via the TTN faucet link, or
+  mainnet — except mainnet funding is not collected in this build, because
+  mainnet signing is not enabled yet; choosing mainnet stops the stage
+  with that stated. A funded testnet address is re-checked on resume; the
+  funding record is a hint, not a verdict.
+
+Stages 11 (first anchor) and 12 (summary + ongoing rhythm) and the
+`sealrun anchor` repeat command are not built yet: the wizard ends at
+"funded" and tells you the manual next step
+(`sealrun anchor-payload`, then the `sealrun signer expect` /
+`sealrun signer sign` ceremony, then broadcast).
 
 ## The example setup
 

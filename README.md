@@ -42,10 +42,10 @@ sealrun setup
 
 Answer the prompts as they come. The wizard checks your environment
 (Python, pip, SealRun itself), creates a demo keypair, and prepares the
-files to seal. The checklist on screen shows where you are in the 7
+files to seal. The checklist on screen shows where you are in the 10
 stages, so you always know what has happened and what is next.
 
-![The setup wizard working through its 7 stages](docs/images/wizard-progress-stages-1-3.png)
+![The setup wizard working through its 10 stages](docs/images/wizard-progress-stages-1-3.png)
 
 ### 2. Sign the manifest yourself
 
@@ -115,7 +115,9 @@ the run, and edited history is detectable.
 - Maintained by: Rob Ganon.
 - Wait if: you need an independently reviewed, beta-or-better tool today.
   This is a research preview, not beta, not 1.0. The v2 launch flow hasn't
-  had an independent review yet, and mainnet anchoring is gated.
+  had an independent review yet. Mainnet anchoring is not gated on that
+  review — it is the maintainer's conscious call, testnet by default,
+  mainnet only with explicit confirmation.
 - When: no beta/1.0 date is promised.
 - Where it runs / where evidence lives: Linux, on the machine running
   the AI, stdlib-only offline core; manifest and journal are files you
@@ -167,10 +169,11 @@ behaved well.
 
 Status: test suite passing on main (see
 [`REVIEW.md`](REVIEW.md) for the current count and evidence), plus
-adversarial spot-checks on every feature. Independent security review
-is still open
-([issue #4](https://github.com/RobGanon/bsv-ai-security/issues/4)) —
-we state that plainly because it matters.
+adversarial spot-checks on every feature. Independent human review of
+v2 has not happened yet; the original review request
+([issue #4](https://github.com/RobGanon/bsv-ai-security/issues/4)) was
+closed by the maintainer on Dec 6, 2026 and is no longer a gate for
+beta/1.0 or mainnet — we state that plainly because it matters.
 
 New to the tool? [`docs/using-sealrun.md`](docs/using-sealrun.md)
 walks the full flow — manifest, sign, launch, journal, proof — with

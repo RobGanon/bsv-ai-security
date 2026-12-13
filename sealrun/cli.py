@@ -305,6 +305,19 @@ _STAGE8_PUBLIC_KEY = Path("keys/real-public.pub")
 _STAGE8_MANIFEST = Path("state/manifest.real.json")
 _STAGE8_SIGNED_MANIFEST = Path("state/manifest.real.signed.json")
 
+_STAGE8_KEY_ID_LENGTH = 16  # hex chars of SHA-256(public key) shown as the key ID
+
+
+def _stage8_key_id(public_key: bytes) -> str:
+    """Short key ID for the Stage 8 real keypair.
+
+    The first 16 hex characters of SHA-256 of the compressed public key.
+    Shown to the user (never the word "fingerprint") and typed back as
+    the backup confirmation; short enough to type, long enough (64 bits)
+    to identify the key unambiguously in this flow.
+    """
+    return hashlib.sha256(public_key).hexdigest()[:_STAGE8_KEY_ID_LENGTH]
+
 
 def _setup_progress_header() -> None:
     """Print the setup checklist once, before the first stage runs."""
@@ -1531,19 +1544,19 @@ def _setup_stage8(
 
     Runs after the Stage 7 demo launch, only when the user chooses to
     continue at the fork. Generates a fresh real keypair on this
-    machine, confirms the user recorded its backup location, re-seals
-    the same artifacts under a real manifest signed with that key, and
-    runs the first real verified launch. The demo keys are archived
-    (never promoted, never deleted) when the stage starts and the demo
-    journal is archived by the launch's journal handling; the demo
-    manifest is left untouched at state/manifest.json. The real manifest
-    re-seals the demo run's release identity (same release_id and
-    release_seq) for the same artifacts — only the signing key changes.
-    Every stop is fail-closed and resumable by re-running setup: the
-    real keypair and real manifest are reused from disk on the next run
-    instead of being regenerated. No type-it-back backup confirmation:
-    that is still an open design question, so the stage asks only for a
-    confirmation that the backup location was recorded.
+    machine, shows its short key ID, and asks the user to type the key
+    ID back — the proof they recorded the backup (open question 2,
+    answered Dec 12, 2026: forced type-it-back, not a yes/no confirm).
+    It then re-seals the same artifacts under a real manifest signed
+    with that key, and runs the first real verified launch. The demo keys
+    are archived (never promoted, never deleted) when the stage starts
+    and the demo journal is archived by the launch's journal handling;
+    the demo manifest is left untouched at state/manifest.json. The real
+    manifest re-seals the demo run's release identity (same release_id
+    and release_seq) for the same artifacts — only the signing key
+    changes. Every stop is fail-closed and resumable by re-running setup:
+    the real keypair and real manifest are reused from disk on the next
+    run instead of being regenerated.
     """
     report["current_stage"] = "Stage 8 — real manifest signing key"
     print("\nThat was a demo with throwaway keys. Set up your real keys now?")
@@ -1689,6 +1702,8 @@ def _setup_stage8(
             "public_key_sha256": hashlib.sha256(public_key).hexdigest(),
         }
     )
+    key_id = _stage8_key_id(public_key)
+    stage8["key_id"] = key_id
     if reuse_keys:
         print(
             f"Reusing existing real keypair. Private key: {real_private} "
@@ -1699,26 +1714,42 @@ def _setup_stage8(
             f"Real keypair generated. Private key: {real_private} "
             f"(mode {private_mode:04o})"
         )
-    print(f"Public key: {public_key.hex()}")
     print("Key info: secp256k1; compressed 33-byte public key; testnet WIF encoding.")
-    print(f"Public key SHA-256: {hashlib.sha256(public_key).hexdigest()}")
+    print(
+        f"Key ID: {key_id} (first {_STAGE8_KEY_ID_LENGTH} characters of "
+        "SHA-256 of the public key)"
+    )
 
-    # --- Backup-location confirmation (no type-it-back: open question 2) ---
+    # --- Type-it-back confirmation (open question 2, answered Dec 12) ---
+    # The user types the key ID back to prove they recorded the backup.
+    # The private key itself is never typed back: it would sit in
+    # terminal scrollback and shell history. Three attempts, then the
+    # stage stops fail-closed; re-running setup resumes from the
+    # already-generated real keypair.
     print(
         f"The real private key lives at {real_private} (mode "
         f"{private_mode:04o}). SealRun cannot recover it for you: record "
         "where it is backed up before continuing."
     )
-    if not _confirm_setup(
-        "Have you recorded the backup location for the real private key? "
-        "[y/N]: "
-    ):
+    attempts_left = 3
+    while True:
+        try:
+            typed = input("Type the key ID back to continue: ").strip().lower()
+        except EOFError:
+            return stop8("key ID was not typed back; backup not confirmed")
+        if typed == key_id:
+            break
+        attempts_left -= 1
+        if attempts_left == 0:
+            print(
+                "Setup stopped: the key ID was not typed back correctly "
+                "after 3 attempts.",
+                file=sys.stderr,
+            )
+            return stop8("key ID was not typed back correctly after 3 attempts")
         print(
-            "Setup stopped: the real key backup location was not "
-            "confirmed.",
-            file=sys.stderr,
+            f"That does not match the key ID. {attempts_left} attempt(s) left."
         )
-        return stop8("real key backup location was not confirmed")
 
     # --- Artifact list: same artifacts, unless the user adjusts them ---
     print("\nThe real manifest will seal the same artifacts the demo used:")
@@ -2395,6 +2426,7 @@ def _setup(
             "private_mode": None,
             "public_key_hex": None,
             "public_key_sha256": None,
+            "key_id": None,
             "keys_status": "not generated",
             "artifacts": None,
             "manifest_path": _STAGE8_MANIFEST,

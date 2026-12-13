@@ -1,9 +1,9 @@
 """Stage 8 (guided anchoring flow) wizard tests.
 
 Covers the fork after the Stage 7 demo launch, the fresh real
-keypair, the backup-location confirmation, the re-seal, the mandatory
-re-verification, and the first real verified launch — plus resume
-(reuse of the real keypair/manifest on a later run) and the demo
+keypair, the type-it-back key ID confirmation, the re-seal, the
+mandatory re-verification, and the first real verified launch — plus
+resume (reuse of the real keypair/manifest on a later run) and the demo
 journal archive. Drives cli.main(argv) in-process with canned input,
 like tests/test_setup_wizard.py.
 """
@@ -44,7 +44,9 @@ def _stage8_test_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "launch", lambda *args, **kwargs: 0)
 
 
-def _set_stage8_responses(monkeypatch, responses, *, stage8_sign_key="real"):
+def _set_stage8_responses(
+    monkeypatch, responses, *, stage8_sign_key="real", type_back="correct"
+):
     """Canned input for a Stage 8 run, with two-key auto-signing.
 
     Mirrors test_setup_wizard._set_responses, except the manual-signing
@@ -52,11 +54,32 @@ def _set_stage8_responses(monkeypatch, responses, *, stage8_sign_key="real"):
     real key for the second (Stage 8) — unless ``stage8_sign_key`` is
     "demo", which signs the real manifest with the wrong key so the
     mandatory verification must fail.
+
+    The type-it-back prompt is answered from the real public key on
+    disk, not from the canned list: ``type_back="correct"`` types the
+    key ID back, ``type_back="wrong"`` always types a wrong value, and
+    a list answers in order ("correct" entries are computed, anything
+    else is typed literally).
     """
     answers = iter(responses)
     sign_count = {"n": 0}
+    type_back_queue = list(type_back) if isinstance(type_back, list) else None
+
+    def type_back_answer():
+        if type_back_queue:
+            value = type_back_queue.pop(0)
+        elif type_back_queue is not None:
+            value = "correct"
+        else:
+            value = type_back
+        if value == "correct":
+            public_key = load_public_key(Path("keys/real-public.pub"))
+            return cli._stage8_key_id(public_key)
+        return value
 
     def answer(prompt):
+        if prompt.startswith("Type the key ID back"):
+            return type_back_answer()
         try:
             response = next(answers)
         except StopIteration:
@@ -110,17 +133,16 @@ def _demo_responses(artifact):
 def _stage8_responses(
     *,
     fork="1",
-    backup="yes",
     keep="yes",
     manual="yes",
     launch="yes",
 ):
-    """Answers for Stage 8: fork, backup, keep artifacts, sign, launch."""
-    return [fork, backup, keep, manual, launch]
+    """Answers for Stage 8: fork, keep artifacts, sign, launch."""
+    return [fork, keep, manual, launch]
 
 
 def _run_stage8_setup(
-    tmp_path, monkeypatch, responses, *, stage8_sign_key="real"
+    tmp_path, monkeypatch, responses, *, stage8_sign_key="real", type_back="correct"
 ):
     """Drive the wizard with explicit answers.
 
@@ -133,7 +155,10 @@ def _run_stage8_setup(
     _run_elevated_launch_in_process(monkeypatch)
     monkeypatch.chdir(tmp_path)
     _set_stage8_responses(
-        monkeypatch, responses, stage8_sign_key=stage8_sign_key
+        monkeypatch,
+        responses,
+        stage8_sign_key=stage8_sign_key,
+        type_back=type_back,
     )
     private_path = tmp_path / "private.wif"
     public_path = tmp_path / "public.pub"
@@ -263,12 +288,10 @@ def test_stage8_continue_generates_fresh_real_key_and_relaunches(
     assert real_kwargs["journal"] == tmp_path / "journal.jsonl"
     assert "checkpoint_cache" not in real_kwargs
 
-    # The self-check report names the real fingerprint and real journal.
-    assert f"Public key: {real_public_key.hex()}" in output
-    assert (
-        f"Public key SHA-256: {hashlib.sha256(real_public_key).hexdigest()}"
-        in output
-    )
+    # The self-check report names the real key and real journal.
+    key_id = cli._stage8_key_id(real_public_key)
+    assert f"Key ID: {key_id}" in output
+    assert key_id == hashlib.sha256(real_public_key).hexdigest()[:16]
     assert "Stage 8: COMPLETE" in output
     assert f"real public key {real_public_key.hex()}" in output
     assert "Stage 8 journal: " in output
@@ -282,19 +305,26 @@ def test_stage8_continue_generates_fresh_real_key_and_relaunches(
     )
 
 
-def test_stage8_backup_decline_stops_fail_closed(tmp_path, monkeypatch, capsys):
+def test_stage8_type_back_wrong_three_times_stops_fail_closed(
+    tmp_path, monkeypatch, capsys
+):
     artifact = tmp_path / "artifact.txt"
     artifact.write_text("demo", encoding="utf-8")
 
     result, private_path, _ = _run_stage8_setup(
-        tmp_path, monkeypatch, [*_demo_responses(artifact), "1", "no"]
+        tmp_path,
+        monkeypatch,
+        [*_demo_responses(artifact), "1"],
+        type_back="wrong",
     )
 
     assert result == 1
     output = capsys.readouterr()
-    assert "real key backup location was not confirmed" in output.err
+    assert "key ID was not typed back correctly after 3 attempts" in output.err
     assert "Self-check report: STOPPED at Stage 8" in output.out
     assert "Stage 8: STOPPED" in output.out
+    assert output.out.count("That does not match the key ID.") == 2
+    assert "1 attempt(s) left." in output.out
     # The real keypair was generated before the confirmation...
     real_private = tmp_path / "keys" / "real-private.wif"
     real_public = tmp_path / "keys" / "real-public.pub"
@@ -308,12 +338,30 @@ def test_stage8_backup_decline_stops_fail_closed(tmp_path, monkeypatch, capsys):
     assert len(list(tmp_path.glob("private.wif.*-backup"))) == 1
 
 
+def test_stage8_type_back_reprompts_then_succeeds(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _, _ = _run_stage8_setup(
+        tmp_path,
+        monkeypatch,
+        [*_demo_responses(artifact), *_stage8_responses()],
+        type_back=["0000000000000000", "correct"],
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert output.count("That does not match the key ID.") == 1
+    assert "2 attempt(s) left." in output
+    assert "Stage 8: COMPLETE" in output
+
+
 def test_stage8_resumes_and_reuses_real_keypair(tmp_path, monkeypatch, capsys):
     artifact = tmp_path / "artifact.txt"
     artifact.write_text("demo", encoding="utf-8")
-    # Run 1: stop at the backup confirmation.
+    # Run 1: stop at the type-it-back confirmation.
     result, _, _ = _run_stage8_setup(
-        tmp_path, monkeypatch, [*_demo_responses(artifact), "1", "no"]
+        tmp_path, monkeypatch, [*_demo_responses(artifact), "1"], type_back="wrong"
     )
     assert result == 1
     real_private = tmp_path / "keys" / "real-private.wif"
@@ -333,7 +381,6 @@ def test_stage8_resumes_and_reuses_real_keypair(tmp_path, monkeypatch, capsys):
             "yes",  # stage 7 launch
             "1",  # fork: continue
             "1",  # stage 8: reuse the real keypair
-            "yes",  # backup confirmed
             "yes",  # keep the same artifacts
             "yes",  # stage 8 manual signing
             "yes",  # real launch
@@ -370,7 +417,6 @@ def test_stage8_resumes_and_reuses_real_manifest(tmp_path, monkeypatch, capsys):
             "yes",  # stage 7 launch
             "1",  # fork: continue
             "1",  # stage 8: reuse the real keypair
-            "yes",  # backup confirmed
             "yes",  # keep the same artifacts
             "1",  # stage 8: reuse the real manifest
             "yes", "yes",  # stage 8: overwrite approval + manual signing
@@ -430,7 +476,6 @@ def test_stage8_adjusts_artifact_list_when_asked(tmp_path, monkeypatch, capsys):
         [
             *_demo_responses(artifact),
             "1",  # fork: continue
-            "yes",  # backup confirmed
             "no",  # do not keep the same artifacts
             str(replacement),  # replacement artifact
             "yes",  # confirm the new list
@@ -537,7 +582,6 @@ def test_stage8_archives_demo_journal_and_starts_fresh_real_journal(
         [
             *_demo_responses(artifact),
             "1",  # fork: continue
-            "yes",  # backup confirmed
             "yes",  # keep the same artifacts
             "yes",  # stage 8 manual signing
             "yes",  # real launch approval
@@ -696,7 +740,6 @@ def test_stage8_real_v2_launch_reads_verified_artifact_descriptors(
         [
             *_demo_responses(artifact),
             "1",  # fork: continue
-            "yes",  # backup confirmed
             "yes",  # keep the same artifacts
             "yes",  # stage 8 manual signing
             "yes",  # real launch approval

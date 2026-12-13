@@ -1,8 +1,8 @@
 # Guided demo → real keys → anchoring flow: design
 
-Approved by Rob, December 11, 2026. Status: approved; build slices 1–5
+Approved by Rob, December 11, 2026. Status: approved; build slices 1–6
 landed (design doc, stage 8, stage 9, stage 10, stage 11 + `sealrun
-anchor`); stage 12 not built yet.
+anchor`, stage 12); stage 12 built December 13, 2026.
 
 ## Problem
 
@@ -98,15 +98,21 @@ stores the password or TOTP secret in the report or journal.
   time (existing guards), not just here.
 
 As built (slice 4): the network choice defaults to testnet (Enter
-selects it); mainnet only proceeds past an explicit confirmation
-screen where the user types MAINNET. The funding address is the
-Stage 9 anchor address on testnet; on mainnet it is the same key's
+selects it). Choosing mainnet stops the stage immediately: the signer
+refuses mainnet unconditionally and no mainnet signer config can be
+created, so no mainnet funding is collected, no mainnet anchor can be
+signed, and nothing is recorded — the stage stops before any funding
+is asked for, with that stated. Testnet is the working path in this
+build. The funding address is the
+Stage 9 anchor address on testnet; on mainnet it would be the same key's
 address re-encoded with the mainnet version byte — a pure
-re-encoding of the public address, never key material, since no
+re-encoding of the public address, never key material — but that
+branch is unreachable while mainnet stops, since no
 mainnet signer config exists in this build and the wizard never reads
 the anchor key. The suggested mainnet funding is 10,000 sats (~20
 anchors), decided by Rob Dec 12, 2026, as the single named constant
-`_STAGE10_SUGGESTED_MAINNET_FUNDING_SATS`; the funded gate is
+`_STAGE10_SUGGESTED_MAINNET_FUNDING_SATS`; it is the amount the
+mainnet branch will suggest when mainnet signing lands. The funded gate is
 separate and lower — at least one anchor's worth (500 sats) visible.
 The balance check queries the WoC confirmed + unconfirmed balance
 endpoints for the selected network (reusing broadcast's request
@@ -123,12 +129,8 @@ resumes at the funding wait for the recorded network. The funding
 address in the record is cross-checked against the anchor address on
 read, so a hand-edited record pairing the state with an arbitrary
 address is treated as no record at all.
-Mainnet funding is NOT collected in this build: the signer refuses
-mainnet unconditionally and no mainnet signer config can be created,
-so choosing mainnet stops the stage with that stated, before any
-funding is asked for and with nothing recorded. When mainnet signing
-lands, the mainnet branch returns with its confirmation screen and
-suggested funding (10,000 sats, ~20 anchors).
+When mainnet signing lands, the mainnet branch returns with its
+confirmation screen and suggested funding (10,000 sats, ~20 anchors).
 Note for live testing: WoC-TTN's confirmed/balance endpoint returned
 HTTP 500 for an address with no history on 2026-12-13, in line with
 its known-broken address index — if the lookup stays unavailable on
@@ -187,6 +189,26 @@ and the journal event are the record.
 - Point at `docs/using-sealrun.md` for the manual equivalents of everything
   the wizard just did.
 
+As built (slice 6): stage 12 is display-only — it runs after stage 11
+completes, asks the user nothing, and prints the summary screen plus
+the ongoing rhythm from the report. The summary shows the real key ID
+(stage 8), the anchor address and network (stages 9/10), and the first
+anchor txid with its explorer link (stage 11), plus where things live
+on disk: keys `keys/real-private.wif`, `keys/real-public.pub`,
+`keys/signer-config.json`; state `state/manifest.real.signed.json`,
+`state/anchors.json`; and the journal path (its end_seq is named on the first-anchor line). The
+private key itself is never printed — only its path and mode. The
+rhythm screen then says: launch through SealRun as usual; anchor again
+whenever you want the journal head pinned, with `sealrun anchor`;
+re-seal when the model or config changes, then anchor the new head;
+manual equivalents of everything the wizard just did are in
+`docs/using-sealrun.md`. Stage 12 only runs after a completed first
+anchor — via the wizard the chain returns before stage 12 is ever
+called if stage 11 did not complete; on a direct call it stops with
+"Stage 11 did not complete; nothing to summarise" and prints no
+summary. The self-check report gains a `Stage 12: COMPLETE — summary
+shown; ongoing rhythm explained` line on a full run.
+
 ## Anchoring again later
 
 The flow also needs the repeat path, or stage 11 is a one-off:
@@ -233,6 +255,9 @@ When the wizard defaults do not exist it refuses with "run
    Landed December 13, 2026.
 6. **Stage 12 + docs** — summary screen, `docs/using-sealrun.md` and
    landing-page updates, tester walkthrough refresh.
+   Landed December 13, 2026 (summary screen + docs; the landing page
+   was out of scope for this slice, and the tester walkthrough needed
+   no change — it never mentions stage 12).
 
 Each slice ships with tests; CI green (Python 3.10/3.11/3.12 + CodeQL)
 before merge. Security-sensitive slices (3 and 5) get an independent

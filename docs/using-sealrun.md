@@ -24,7 +24,7 @@ sealrun command is the real one you would use with a real model.
 pip install -e .
 ```
 
-## Guided setup (Stages 1–10)
+## Guided setup (Stages 1–12)
 
 Start the wizard as the privileged launcher:
 
@@ -109,10 +109,11 @@ summarizes the checks and stages that actually ran, the key and artifact
 metadata, manifest/signing status, verification and launch results, and
 journal status. It never prints private key material and does not perform
 additional setup actions. Once Stage 11 runs, the report names the anchor
-txid, network, explorer link, and journal end_seq; a run that stops
-before Stage 11 still reports anchoring as not performed (see below).
+txid, network, explorer link, and journal end_seq; once Stage 12 runs, it
+adds a `Stage 12: COMPLETE — summary shown; ongoing rhythm explained`
+line. A run that stops before Stage 11 still reports anchoring as not performed (see below).
 
-## Stages 8–11 — real keys, anchoring setup, and first anchor
+## Stages 8–12 — real keys, anchoring setup, and first anchor
 
 After the demo launch (Stage 7), the wizard offers to continue with real
 keys instead of stopping at the demo. See
@@ -132,6 +133,8 @@ design; in short:
   mainnet signing is not enabled yet; choosing mainnet stops the stage
   with that stated. A funded testnet address is re-checked on resume; the
   funding record is a hint, not a verdict.
+- **Stage 12** prints the summary screen and the ongoing rhythm (see
+  below).
 
 Stage 11 (first anchor) is built: the wizard asks for the faucet payout
 txid, shows the decoded anchor tx in plain language, hands it to the
@@ -140,8 +143,23 @@ broadcasts, and records the txid in the journal and in
 `state/anchors.json`. Anchor again later with `sealrun anchor` — the
 manual equivalent underneath is `sealrun anchor-payload`, then the
 `sealrun signer expect` / `sealrun signer sign` ceremony, then
-broadcast. Stage 12 (summary + ongoing rhythm) is still pending until
-slice 6.
+broadcast. Stage 12 then prints the summary screen — the real key ID,
+the anchor address and network, the first anchor txid with its explorer
+link, and where the keys, state, and journal live on disk — and explains
+the ongoing rhythm (see below). The manual equivalents of everything the
+wizard just did are in this guide.
+
+## After setup: the ongoing rhythm
+
+Setup ends; the routine doesn't. From here on:
+
+- **Launch through SealRun as usual** — every run is verified against
+  the signed manifest and recorded in the journal (Step 3 and Step 4).
+- **Anchor again whenever you want the journal head pinned** — run
+  `sealrun anchor`. Same ceremony, same checks as the first anchor.
+- **Re-seal when the model or config changes** — make a new manifest
+  with a higher `--release-seq` and sign it (Step 2), then anchor the
+  new head so the change is pinned too.
 
 ## The example setup
 

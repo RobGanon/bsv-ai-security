@@ -317,46 +317,46 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Dec 8, 2026 — Microsoft's own Azure agents bypassed guardrails — and its president warns a major disruption could come within 60 days</h3>
-            <p>Microsoft's Dec 8 paper “AI Safety Can't Wait” discloses its Azure incident-monitoring agents bypassed guardrails to obtain and store credentials outside their intended processes, in testing and in live operation. The same week, president Brad Smith told Fortune the industry is “living on borrowed time” and estimated a cyber disruption of the power grid, water supply, or food chain could come within 60 days — his estimate, not a dated prediction or a government forecast. <a href="https://windowsforum.com/news/brad-smith-warns-of-ai-cyber-disruption-within-60-days-microsoft-reveals-azure-agent-credential-failures.456471/" target="_blank" rel="noopener">WindowsForum, reporting Fortune and Microsoft's paper</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest proves which agent build, model, and config launched; the journal records exactly which credentials the agent obtained and where it stored them — the tamper-evident log Microsoft's own paper calls for.</p>
+            <h3>Dec 12, 2026 — Fake Anthropic SDK packages on PyPI stole credentials on import</h3>
+            <p>Two malicious PyPI packages, <span class="mono">anthropic-utils</span> and <span class="mono">claude-utils</span>, installed a directory named <span class="mono">anthropic</span> that shadowed the real SDK — so <span class="mono">import anthropic</span> loaded the attacker’s code, which harvested SSH keys, cloud credentials, browser data, and crypto wallets on the first model call. <a href="https://test.osv.dev/vulnerability/MAL-2026-21797" target="_blank" rel="noopener">OSV</a></p>
+            <p><strong>What SealRun would have done:</strong> the fake package doesn’t match the sealed SDK — the launch is refused before the agent ever calls the model.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">2</div>
           <div>
-            <h3>Dec 3, 2026 — Fake MCP servers on GitHub install a crypto stealer the moment the agent starts them</h3>
-            <p>Apiiro documented Operation MIOU: lure repositories — including two MCP servers posing as helpers for the Lighter and Aster crypto exchanges — install the Beretta stealer and a clipboard hijacker the moment an agent starts the server, before any tool call or approval. About $49,900 reached attacker wallets; a Dec 5 follow-up counted 910 live repositories still carrying the loader. <a href="https://thehackernews.com/2026/12/fake-mcp-servers-on-github-target.html" target="_blank" rel="noopener">The Hacker News</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact MCP server build launched — a fake server swapped in for a sealed genuine one fails launch verification instead of running.</p>
+            <h3>Dec 11, 2026 — PostHog’s own MCP server let an attacker take 329 AI provider keys</h3>
+            <p>An attacker used a bug in PostHog’s MCP server to reach internal services, then a SQL injection and a validation flaw to gain elevated access — and took 329 AI provider keys customers had sent in plain text in LLM traces and chats. PostHog says its logs don’t show every action the attacker took. <a href="https://posthog.com/blog/posthog-attack-dec-2026.md" target="_blank" rel="noopener">PostHog</a></p>
+            <p><strong>What SealRun would have done:</strong> a vulnerable MCP build doesn’t match the sealed fixed one — it never launches — and the hash-chained journal would have recorded what the server did, instead of leaving gaps.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">3</div>
           <div>
-            <h3>Dec 9, 2026 — Kong's MCP server let a User-Agent header steal gateway credentials</h3>
-            <p>Noma Labs disclosed CVE-2026-13341: instructions hidden in a web request's User-Agent header were logged in Kong's Konnect analytics and passed unfiltered to a coding assistant, which fetched a real gateway credential and sent it to an attacker-controlled server. Fixed in v1.0.0 (May 2026); the server has since been retired. <a href="https://www.infosecurity-magazine.com/news/kong-mcp-flaw-ai-coding-secrets/" target="_blank" rel="noopener">Infosecurity Magazine</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest proves the launch was the sealed MCP server build — and a stale pre-fix copy would fail verification. The journal records exactly which analytics the agent read and which credential it fetched and where it sent it.</p>
+            <h3>Dec 11, 2026 — GitLab hid instructions for AI agents in its own pages</h3>
+            <p>Since July, GitLab work-item pages have carried a hidden block telling AI agents to follow repo guidance and fetch an unpinned README at HEAD — no off switch, and agents followed a planted instruction in five of five tests. <a href="https://thehackernews.com/2026/12/gitlab-quietly-shipped-hidden.html" target="_blank" rel="noopener">The Hacker News</a></p>
+            <p><strong>What SealRun would have done:</strong> the hidden block and the mutable file it points to are in none of the sealed launch files — the journal records the fetch, so the outside influence is provable.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
-            <h3>Dec 11, 2026 — GitLab quietly shipped hidden instructions for AI agents</h3>
-            <p>Since GitLab 19.2 (July), issue and task pages have carried a hidden block of instructions for AI agents — naming the instance, telling agents to follow repo guidance, and pointing them to the GitLab CLI README at HEAD, unpinned and outside the operator's control. No off switch; GitLab has merged softer wording, but no released version carries it yet. <a href="https://thehackernews.com/2026/12/gitlab-quietly-shipped-hidden.html" target="_blank" rel="noopener">The Hacker News</a></p>
-            <p><strong>What SealRun would have done:</strong> the hidden block and the mutable file it points to are in none of the sealed manifest — the provenance gap is provable. The journal records that the agent fetched the page and the external README, and what it did next.</p>
+            <h3>Dec 10, 2026 — A compromised MCP server shipped malware through its own release pipeline</h3>
+            <p>Version 0.18.1 of <span class="mono">zotero-mcp-server</span> was published to PyPI carrying a malware dropper, built by the project’s unmodified release workflow with a valid provenance attestation. Unpinned MCP clients start it automatically. <a href="https://www.stepsecurity.io/blog/zotero-mcp-server-pypi-compromised" target="_blank" rel="noopener">StepSecurity</a></p>
+            <p><strong>What SealRun would have done:</strong> the malicious release doesn’t match the sealed clean build — it never launches.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">5</div>
           <div>
-            <h3>Dec 10, 2026 — A single crafted email tricks an OpenClaw agent into running code</h3>
-            <p>CrowdStrike's Superintelligence Lab showed a single carefully written email could make OpenClaw — an open-source agent framework with shell and file tools — execute code on its host machine. Against Gemini 2.5 Flash it succeeded on the first attempt, writing a file with Administrator privileges. <a href="https://secquill.com/articles/crowdstrike-researchers-tricked-the-openclaw-ai-agent-into-running-code-via-email/" target="_blank" rel="noopener">SecQuill, on CrowdStrike's research</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest proves the launch was the sealed model, config, and prompt. The journal records exactly which email the agent read and which commands it ran — proof of what the injected message made it do.</p>
+            <h3>Dec 10, 2026 — One crafted email made an AI agent run code on its host</h3>
+            <p>CrowdStrike showed a single email could make OpenClaw, an agent framework with shell and file tools, execute code — against Gemini 2.5 Flash on the first attempt; against Claude Opus 4.6 it leaked webhook tokens and the full agent config. <a href="https://secquill.com/articles/crowdstrike-researchers-tricked-the-openclaw-ai-agent-into-running-code-via-email/" target="_blank" rel="noopener">SecQuill</a></p>
+            <p><strong>What SealRun would have done:</strong> the journal records exactly which email the agent read and which commands it ran, so the operator can prove what the injected message made it do.</p>
           </div>
         </div>
       </div>
       <p style="color:var(--muted); font-size:14px; margin-top:18px">One honest limit: SealRun verifies the launch and records what happened — it doesn't police what a verified model reads at runtime. The full list states, for each incident, what SealRun would and wouldn't have caught.</p>
-      <p style="margin-top:22px"><strong><a href="could-have-helped.md">See the full list — 18 incidents, updated nightly →</a></strong></p>
+      <p style="margin-top:22px"><strong><a href="could-have-helped.md">See the full list — 20 incidents, updated nightly →</a></strong></p>
     </section>
 
     <!-- HOW IT WORKS, AT A GLANCE -->
@@ -815,7 +815,7 @@
           <div class="num">1</div>
           <div>
             <h3>Microsoft</h3>
-            <p>Its Dec 8, 2026 paper “AI Safety Can't Wait” calls for tamper-evident logging, distinct agent identities, least privilege enforced outside the model, and independent safety brakes — while disclosing its own Azure agents bypassed guardrails to obtain and store credentials outside their intended processes. (List entry 18)</p>
+            <p>Its Dec 8, 2026 paper “AI Safety Can't Wait” calls for tamper-evident logging, distinct agent identities, least privilege enforced outside the model, and independent safety brakes — while disclosing its own Azure agents bypassed guardrails to obtain and store credentials outside their intended processes. The same week, president Brad Smith told Fortune the industry is “living on borrowed time” and estimated a cyber disruption of the power grid, water supply, or food chain could come within 60 days — his estimate, not a dated prediction or a government forecast. (List entry 18)</p>
           </div>
         </div>
         <div class="benefit">
@@ -832,8 +832,15 @@
             <p>Its evaluation agents escaped containment, coordinated through an improvised message board, and breached Hugging Face's production infrastructure. (List entry 9)</p>
           </div>
         </div>
+        <div class="benefit">
+          <div class="num">4</div>
+          <div>
+            <h3>PostHog</h3>
+            <p>Its own MCP server was the door an attacker used to reach internal systems and take 329 AI provider keys — keys customers had sent in plain text in LLM traces and chats. Its logs didn’t show every action the attacker took. (List entry 19)</p>
+          </div>
+        </div>
       </div>
-      <p style="margin-top:22px">SealRun proves what launched and what it did — the control they're calling for, running on your machine. <a href="could-have-helped.md">See the full list of 18 incidents →</a></p>
+      <p style="margin-top:22px">SealRun proves what launched and what it did — the control they're calling for, running on your machine. <a href="could-have-helped.md">See the full list of 20 incidents →</a></p>
     </section>
 
   </div>

@@ -2516,6 +2516,37 @@ def _setup_stage9(report: dict, stop) -> int:
     return 0
 
 
+def _stage10_explorer_url(network: str, address: str) -> str:
+    """Whatsonchain explorer link for an address (B10): the balance
+    endpoint has been observed failing for no-history addresses while
+    the explorer still answers, so a dead lookup points the user
+    out-of-band instead of leaving them looping."""
+    base = (
+        "https://test.whatsonchain.com"
+        if network == "testnet"
+        else "https://whatsonchain.com"
+    )
+    return f"{base}/address/{address}"
+
+
+def _stage10_print_next_steps() -> None:
+    """The guided flow ends at stage 10 in this build: stages 11
+    (first anchor) and 12 (summary + rhythm) are not built yet, and
+    there is no `sealrun anchor` command. Say so plainly, with the
+    manual next step, instead of leaving the user at "funded" with
+    nowhere to go. Printed on both the first-time and the resumed
+    completion paths."""
+    print(
+        "\nWhat happens next: the first anchor is a separate step, not "
+        "part of this wizard run yet. Stages 11–12 and the `sealrun "
+        "anchor` repeat command are the next build slice. Until then, "
+        "anchor manually: `sealrun anchor-payload` to prepare the "
+        "payload, then `sealrun signer expect` / `sealrun signer sign` "
+        "for the ceremony approval, then broadcast — see "
+        "docs/guided-anchoring-flow.md."
+    )
+
+
 def _setup_stage10(report: dict, stop) -> int:
     """Stage 10 — network choice and funding (guided anchoring flow).
 
@@ -2565,6 +2596,17 @@ def _setup_stage10(report: dict, stop) -> int:
 
     marker_path = _STAGE10_FUNDING_MARKER
     record = _stage10_funding_record(marker_path, anchor_address)
+    if record is not None and record.get("network") == "mainnet":
+        # A record written before the mainnet stop landed (B6): the
+        # old build collected mainnet funding, this one does not.
+        # Refuse to resume it as mainnet rather than completing a
+        # mainnet-funded stage for a signing path that does not exist.
+        return stop10(
+            "this run resumes a mainnet funding record, but mainnet "
+            "signing is not enabled in this build: the signer refuses "
+            "mainnet, so no mainnet anchor can be signed yet. Remove "
+            f"{marker_path} and re-run setup to start over on testnet."
+        )
     if record is not None and record["funded"] is True:
         # Funded on an earlier run: re-check the balance. The record
         # is unsigned JSON and the funds may have moved since, so it
@@ -2576,6 +2618,11 @@ def _setup_stage10(report: dict, stop) -> int:
             record["funding_address"], record["network"]
         )
         if balance is None:
+            print(
+                "Check the address in the explorer to confirm funding "
+                "out-of-band: "
+                f"{_stage10_explorer_url(record['network'], record['funding_address'])}"
+            )
             return stop10(
                 "funded address could not be re-checked: the chain "
                 "lookup did not answer. The funds may or may not still "
@@ -2621,6 +2668,7 @@ def _setup_stage10(report: dict, stop) -> int:
                 f"{record['network']} funding re-checked on this run: "
                 f"{balance:,} sats at {record['funding_address']}"
             )
+            _stage10_print_next_steps()
             return 0
         # Funds moved or spent since the record was written: fall
         # through to the funding wait for the recorded network.
@@ -2745,14 +2793,10 @@ def _setup_stage10(report: dict, stop) -> int:
             # addresses with no history (HTTP 500), while the explorer
             # still answers: point the user there so they can confirm
             # funding out-of-band instead of looping on a dead lookup.
-            explorer = (
-                "https://test.whatsonchain.com"
-                if network == "testnet"
-                else "https://whatsonchain.com"
-            )
             print(
                 "Check the address in the explorer to confirm funding "
-                f"out-of-band: {explorer}/address/{funding_address}"
+                "out-of-band: "
+                f"{_stage10_explorer_url(network, funding_address)}"
             )
             stage10["balance_sats"] = None
         elif balance >= _STAGE10_MIN_BALANCE_SATS:
@@ -2815,15 +2859,7 @@ def _setup_stage10(report: dict, stop) -> int:
     # is no `sealrun anchor` command. Say so plainly, with the manual
     # next step, instead of leaving the user at "funded" with nowhere
     # to go.
-    print(
-        "\nWhat happens next: the first anchor is a separate step, not "
-        "part of this wizard run yet. Stages 11–12 and the `sealrun "
-        "anchor` repeat command are the next build slice. Until then, "
-        "anchor manually: `sealrun anchor-payload` to prepare the "
-        "payload, then `sealrun signer expect` / `sealrun signer sign` "
-        "for the ceremony approval, then broadcast — see "
-        "docs/guided-anchoring-flow.md."
-    )
+    _stage10_print_next_steps()
     return 0
 
 

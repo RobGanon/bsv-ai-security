@@ -1243,7 +1243,7 @@ class BUMPVerifier:
                 False, txid, blockheight=height,
                 reason=f"malformed header data: {exc}",
             )
-        if recomputed != header.hash:
+        if recomputed.lower() != (header.hash or "").lower():
             return InclusionResult(
                 False, txid, blockheight=height, blockhash=header.hash,
                 reason="fetched header hash does not match its bytes",

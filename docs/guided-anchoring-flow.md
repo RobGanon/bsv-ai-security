@@ -1,7 +1,7 @@
 # Guided demo → real keys → anchoring flow: design
 
-Approved by Rob, December 11, 2026. Status: approved; build slices 1–3
-landed (design doc, stage 8, stage 9); stages 10–12 not built yet.
+Approved by Rob, December 11, 2026. Status: approved; build slices 1–4
+landed (design doc, stage 8, stage 9, stage 10); stages 11–12 not built yet.
 
 ## Problem
 
@@ -96,6 +96,30 @@ stores the password or TOTP secret in the report or journal.
   balance the same way. Mainnet confirmation is required again at signing
   time (existing guards), not just here.
 
+As built (slice 4): the network choice defaults to testnet (Enter
+selects it); mainnet only proceeds past an explicit confirmation
+screen where the user types MAINNET. The funding address is the
+Stage 9 anchor address on testnet; on mainnet it is the same key's
+address re-encoded with the mainnet version byte — a pure
+re-encoding of the public address, never key material, since no
+mainnet signer config exists in this build and the wizard never reads
+the anchor key. The suggested mainnet funding is 10,000 sats (~20
+anchors), decided by Rob Dec 12, 2026, as the single named constant
+`_STAGE10_SUGGESTED_MAINNET_FUNDING_SATS`; the funded gate is
+separate and lower — at least one anchor's worth (500 sats) visible.
+The balance check queries the WoC confirmed + unconfirmed balance
+endpoints for the selected network (reusing broadcast's request
+helper); unconfirmed counts, because faucet funds arrive spendable on
+receipt. Any lookup failure is "unknown", never zero: the stage stops
+fail-closed and resumable. The choice and funded state are recorded
+in the wizard-owned `keys/stage10-funding.json` (no secrets), so a
+funded address is not re-asked or re-checked on a later run and an
+unfunded one resumes at the funding wait for the recorded network.
+Note for live testing: WoC-TTN's confirmed/balance endpoint returned
+HTTP 500 for an address with no history on 2026-12-13, in line with
+its known-broken address index — if the lookup stays unavailable on
+TTN, the stage cannot complete there until the endpoint answers.
+
 ### Stage 11 — First anchor (ceremony)
 - Wizard prepares the unsigned anchor tx: payload = current journal head,
   change back to the anchor address, fee within cap.
@@ -118,10 +142,10 @@ stores the password or TOTP secret in the report or journal.
 ## Anchoring again later
 
 The flow also needs the repeat path, or stage 11 is a one-off:
-`sealrun anchor` (name TBD) runs stages 11's prepare → decoded-tx →
-ceremony → broadcast sequence against the existing signer config and
-journal. Same gates, same decoded-tx display. This is the command stage 12
-teaches.
+`sealrun anchor` (decided Dec 12, 2026) runs stages 11's prepare →
+decoded-tx → ceremony → broadcast sequence against the existing
+signer config and journal. Same gates, same decoded-tx display. This
+is the command stage 12 teaches.
 
 ## What this deliberately does not do
 
@@ -143,6 +167,7 @@ teaches.
    Landed December 13, 2026.
 4. **Stage 10** — network choice + funding check (testnet faucet path first;
    mainnet confirmation screen in the same slice, funding check shared).
+   Landed in this slice.
 5. **Stage 11 + `sealrun anchor`** — prepare/decoded-tx/ceremony handoff/
    broadcast/record; repeat-anchor command shares the code path.
 6. **Stage 12 + docs** — summary screen, `docs/using-sealrun.md` and
@@ -154,7 +179,8 @@ AI review pass before Rob merges, per standing process.
 
 ## Open questions for Rob
 
-1. Command name for repeat anchoring: `sealrun anchor` or something else?
+1. ~~Command name for repeat anchoring: `sealrun anchor` or something else?~~
+   **Answered Dec 12, 2026: `sealrun anchor`.**
 2. ~~Stage 8 backup: is showing the key ID + backup location enough, or
    do you want a forced "type it back" confirmation?~~ **Answered Dec 12,
    2026: forced type-it-back.** The user types the key ID (first 16
@@ -162,5 +188,7 @@ AI review pass before Rob merges, per standing process.
    the backup; the private key itself is never typed back. "Fingerprint"
    is dropped from user-facing copy (it reads as biometric) in favour of
    "key ID".
-3. Mainnet suggested funding amount: enough for ~20 anchors (~10,000 sats)
-   or a rounder number?
+3. ~~Mainnet suggested funding amount: enough for ~20 anchors (~10,000 sats)
+   or a rounder number?~~ **Answered Dec 12, 2026: 10,000 sats (~20
+   anchors at ~500 sats each).** Testnet stays the default; mainnet is
+   picked explicitly by the user when they need it, never pushed.

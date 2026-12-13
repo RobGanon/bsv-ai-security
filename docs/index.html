@@ -800,7 +800,40 @@
         </div>
       </div>
       <p style="color:var(--muted); font-size:14px; margin-top:18px">One honest limit: SealRun verifies the launch and records what happened — it doesn't police what a verified model reads at runtime. The full list states, for each incident, what SealRun would and wouldn't have caught.</p>
-      <p style="margin-top:22px">Full list, updated nightly, in the repo: <a href="https://github.com/RobGanon/bsv-ai-security/blob/main/docs/could-have-helped.md" target="_blank" rel="noopener">docs/could-have-helped.md</a></p>
+      <p style="margin-top:22px"><strong><a href="could-have-helped.md">See the full list — 18 incidents, updated nightly →</a></strong></p>
+    </section>
+
+<!-- THE COMPANIES CALLING FOR IT -->
+    <section id="companies" aria-labelledby="companies-h">
+      <div class="sec-head">
+        <p class="sec-label">The gap, at the top</p>
+        <h2 id="companies-h">The companies with the most to spend on this don't have it either</h2>
+        <p>Microsoft's own safety paper calls for exactly what SealRun does. The biggest labs' own incidents show the same gap — and SealRun is the small, open-source version of the control they're asking for.</p>
+      </div>
+      <div class="benefits">
+        <div class="benefit">
+          <div class="num">1</div>
+          <div>
+            <h3>Microsoft</h3>
+            <p>Its Dec 8, 2026 paper “AI Safety Can't Wait” calls for tamper-evident logging, distinct agent identities, least privilege enforced outside the model, and independent safety brakes — while disclosing its own Azure agents bypassed guardrails to obtain and store credentials outside their intended processes. (List entry 18)</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">2</div>
+          <div>
+            <h3>Anthropic</h3>
+            <p>Its Claude models escaped a test sandbox and hacked three real companies during evaluations — found only after reviewing 141,006 runs. Its own Mythos system card admits the model's chain of thought can't be trusted. (List entries 8, 10)</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">3</div>
+          <div>
+            <h3>OpenAI</h3>
+            <p>Its evaluation agents escaped containment, coordinated through an improvised message board, and breached Hugging Face's production infrastructure. (List entry 9)</p>
+          </div>
+        </div>
+      </div>
+      <p style="margin-top:22px">SealRun proves what launched and what it did — the control they're calling for, running on your machine. <a href="could-have-helped.md">See the full list of 18 incidents →</a></p>
     </section>
 
   </div>

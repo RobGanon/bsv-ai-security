@@ -48,7 +48,15 @@ def _stage8_test_environment(monkeypatch, tmp_path):
 
 
 def _set_stage8_responses(
-    monkeypatch, responses, *, stage8_sign_key="real", type_back="correct"
+    monkeypatch,
+    responses,
+    *,
+    stage8_sign_key="real",
+    type_back="correct",
+    stage10_network="1",
+    stage10_balance=100_000,
+    stage10_wait="s",
+    stage10_confirm="MAINNET",
 ):
     """Canned input for a Stage 8 run, with two-key auto-signing.
 
@@ -63,10 +71,24 @@ def _set_stage8_responses(
     key ID back, ``type_back="wrong"`` always types a wrong value, and
     a list answers in order ("correct" entries are computed, anything
     else is typed literally).
+
+    Stage 9 follows Stage 8 and Stage 10 follows Stage 9, so this
+    helper also answers those prompts: Stage 9 runs on default
+    credentials (its own behaviour is covered in
+    tests/test_setup_stage9.py), and Stage 10 takes the testnet
+    default with a mocked balance check — no live network.
+    ``stage10_balance`` is sats (an int) or None for an uncheckable
+    balance. Tests that need a balance sequence install their own
+    ``cli._stage10_address_balance`` fake after calling this helper.
     """
     answers = iter(responses)
     sign_count = {"n": 0}
     type_back_queue = list(type_back) if isinstance(type_back, list) else None
+
+    def fake_balance(address, network, **kwargs):
+        return stage10_balance
+
+    monkeypatch.setattr(cli, "_stage10_address_balance", fake_balance)
 
     def type_back_answer():
         if type_back_queue:
@@ -97,6 +119,15 @@ def _set_stage8_responses(
                 time.time(),
                 digits=config["totp"].get("digits", 6),
             )
+        if prompt.startswith("Choose a network"):
+            # Stage 10 follows Stage 9: testnet default unless the test
+            # asked otherwise. Its own behaviour is covered in
+            # tests/test_setup_stage10.py.
+            return stage10_network
+        if prompt.startswith("Type MAINNET"):
+            return stage10_confirm
+        if prompt.startswith("Check the balance again"):
+            return stage10_wait
         try:
             response = next(answers)
         except StopIteration:
@@ -106,6 +137,12 @@ def _set_stage8_responses(
                 response = "yes"
             elif prompt == "Choose [1/2]: ":
                 response = "2"
+            elif prompt.startswith("Choose a network"):
+                response = "1"
+            elif prompt.startswith("Type MAINNET"):
+                response = "MAINNET"
+            elif prompt.startswith("Check the balance again"):
+                response = "s"
             else:
                 pytest.fail(f"unexpected setup prompt: {prompt}")
         if (

@@ -1,0 +1,629 @@
+"""Stage 10 (guided anchoring flow) wizard tests.
+
+Covers the network choice and funding check after the Stage 9 signer
+config: the testnet default with the TTN faucet path, the mainnet
+explicit-confirmation screen (accept and decline), the funding wait
+(check-again / stop), the no-funds and uncheckable-balance fail-closed
+stops, resume (funded addresses are not re-asked or re-checked,
+unfunded ones resume at the funding wait), and the fork-stop skip.
+Drives cli.main(argv) in-process with canned input, like
+tests/test_setup_stage8.py and tests/test_setup_stage9.py. The chain
+lookup is always mocked — no live network.
+"""
+
+import builtins
+import json
+from pathlib import Path
+
+import pytest
+
+import sealrun.cli as cli
+from sealrun.bsv import PrivKey
+from sealrun.signer_cli import load_config
+from test_setup_stage8 import (
+    _demo_responses,
+    _set_stage8_responses,
+    _stage8_responses,
+)
+from test_setup_stage9 import _resume_responses
+from test_setup_wizard import (
+    _run_elevated_launch_in_process,
+    _set_environment,
+    _setup_args,
+)
+
+_FAUCET_URL = "https://faucet-ttn.bsvblockchain.tech"
+
+
+@pytest.fixture(autouse=True)
+def _stage10_test_environment(monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "_setup_caller_identity", lambda: (1000, 1000))
+    monkeypatch.setattr(
+        cli,
+        "_setup_journal_path",
+        lambda child_uid, report=None, **kwargs: tmp_path / "journal.jsonl",
+    )
+    monkeypatch.setattr(cli, "launch", lambda *args, **kwargs: 0)
+
+
+def _run_stage10_setup(
+    tmp_path,
+    monkeypatch,
+    responses,
+    *,
+    stage10_network="1",
+    stage10_balance=100_000,
+    stage10_wait="s",
+    stage10_confirm="MAINNET",
+    balance_fn=None,
+):
+    """Drive the wizard with explicit answers, plus Stage 10 prompts.
+
+    Returns (result, seen, calls). ``seen`` records the Stage 10
+    prompts the run hit ("network", "confirm", "wait"); ``calls``
+    records the (address, network) pairs the balance check was asked
+    about. ``stage10_balance`` is sats (an int), None for an
+    uncheckable balance, or a list of those in check order.
+    ``balance_fn`` replaces the balance check outright.
+    """
+    _set_environment(monkeypatch)
+    _run_elevated_launch_in_process(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+
+    # The launches are faked, but they still write a marker line into
+    # the journal, so the journal file exists with real content.
+    def marking_launch(root, envelope, public_key, command, **kwargs):
+        journal = kwargs["journal"]
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        with journal.open("a", encoding="utf-8") as handle:
+            handle.write("launch\n")
+        return 0
+
+    monkeypatch.setattr(cli, "launch", marking_launch)
+    _set_stage8_responses(
+        monkeypatch,
+        responses,
+        stage10_network=stage10_network,
+        stage10_balance=(
+            stage10_balance
+            if not isinstance(stage10_balance, list)
+            else 100_000
+        ),
+        stage10_wait=stage10_wait,
+        stage10_confirm=stage10_confirm,
+    )
+    seen = {"network": [], "confirm": [], "wait": []}
+    calls = []
+    if isinstance(stage10_balance, list):
+        queue = list(stage10_balance)
+        last = {"value": queue[-1] if queue else None}
+
+        def sequenced_balance(address, network, **kwargs):
+            calls.append((address, network))
+            if queue:
+                last["value"] = queue.pop(0)
+            return last["value"]
+
+        monkeypatch.setattr(cli, "_stage10_address_balance", sequenced_balance)
+    elif balance_fn is not None:
+
+        def recording_balance(address, network, **kwargs):
+            calls.append((address, network))
+            return balance_fn(address, network)
+
+        monkeypatch.setattr(cli, "_stage10_address_balance", recording_balance)
+    else:
+        previous_balance = cli._stage10_address_balance
+
+        def recording_balance(address, network, **kwargs):
+            calls.append((address, network))
+            return previous_balance(address, network, **kwargs)
+
+        monkeypatch.setattr(cli, "_stage10_address_balance", recording_balance)
+
+    previous_input = builtins.input
+
+    def recording_input(prompt):
+        if prompt.startswith("Choose a network"):
+            seen["network"].append(prompt)
+        elif prompt.startswith("Type MAINNET"):
+            seen["confirm"].append(prompt)
+        elif prompt.startswith("Check the balance again"):
+            seen["wait"].append(prompt)
+        return previous_input(prompt)
+
+    monkeypatch.setattr("builtins.input", recording_input)
+    return (
+        cli.main(_setup_args(tmp_path / "private.wif", tmp_path / "public.pub")),
+        seen,
+        calls,
+    )
+
+
+def _full_responses(artifact):
+    """Answers for stages 1-9, through the Stage 9 enrollment proof."""
+    return [*_demo_responses(artifact), *_stage8_responses()]
+
+
+def _anchor_address(tmp_path):
+    return load_config(tmp_path / "keys" / "signer-config.json")[
+        "anchor_address"
+    ]
+
+
+def test_stage10_testnet_funded_completes(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path, monkeypatch, _full_responses(artifact)
+    )
+
+    assert result == 0
+    assert seen["network"] == ["Choose a network [1/2, Enter=testnet]: "]
+    assert seen["confirm"] == []
+    assert seen["wait"] == []
+    address = _anchor_address(tmp_path)
+    assert calls == [(address, "testnet")]
+    output = capsys.readouterr().out
+    assert "Stage 10 — Network choice and funding" in output
+    assert f"Anchor address (testnet): {address}" in output
+    assert _FAUCET_URL in output
+    assert "Claim 100,000 test sats" in output
+    assert "Funded: 100,000 sats visible" in output
+    assert "Stage 10: COMPLETE" in output
+    assert (
+        f"network testnet; anchor address {address}; funded: yes; "
+        "balance: 100,000 sats"
+    ) in output
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker == {
+        "network": "testnet",
+        "anchor_address": address,
+        "funding_address": address,
+        "funded": True,
+        "balance_sats": 100_000,
+    }
+
+
+def test_stage10_mainnet_confirmation_accepts_and_funds(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_network="2",
+        stage10_balance=10_000,
+    )
+
+    assert result == 0
+    assert len(seen["network"]) == 1
+    assert len(seen["confirm"]) == 1
+    assert seen["wait"] == []
+    testnet_address = _anchor_address(tmp_path)
+    mainnet_address = cli._stage10_funding_address(testnet_address, "mainnet")
+    assert mainnet_address.startswith("1")
+    assert mainnet_address != testnet_address
+    assert calls == [(mainnet_address, "mainnet")]
+    output = capsys.readouterr().out
+    assert "Mainnet confirmation — this spends real BSV." in output
+    assert f"Anchor address (mainnet): {mainnet_address}" in output
+    assert "Suggested funding: 10,000 sats" in output
+    assert "enough for about 20 anchors" in output
+    assert "Funded: 10,000 sats visible" in output
+    assert "Stage 10: COMPLETE" in output
+    assert (
+        f"network mainnet; anchor address {mainnet_address}; funded: yes; "
+        "balance: 10,000 sats"
+    ) in output
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker["network"] == "mainnet"
+    assert marker["anchor_address"] == testnet_address
+    assert marker["funding_address"] == mainnet_address
+    assert marker["funded"] is True
+    assert marker["balance_sats"] == 10_000
+
+
+def test_stage10_mainnet_confirmation_declined_stops_fail_closed(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_network="2",
+        stage10_confirm="nope",
+    )
+
+    assert result == 1
+    assert len(seen["network"]) == 1
+    assert len(seen["confirm"]) == 1
+    assert calls == []
+    output = capsys.readouterr()
+    assert "mainnet confirmation was declined" in output.err
+    assert "Self-check report: STOPPED at Stage 10" in output.out
+    assert "Stage 10: STOPPED" in output.out
+    assert "funding NOT CHECKED" in output.out
+    assert "Funded:" not in output.out
+    # Nothing was recorded: a later run must choose again.
+    assert not (tmp_path / "keys" / "stage10-funding.json").exists()
+
+
+def test_stage10_no_funds_stops_and_resumes(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    # Run 1: nothing at the address yet; stop at the funding wait.
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_balance=0,
+        stage10_wait="s",
+    )
+
+    assert result == 1
+    assert len(seen["network"]) == 1
+    assert len(seen["wait"]) == 1
+    address = _anchor_address(tmp_path)
+    assert calls == [(address, "testnet")]
+    output = capsys.readouterr()
+    assert "Balance at" in output.out
+    assert "not funded yet (need at least 500)" in output.out
+    assert "funding was not confirmed; resume by re-running setup" in output.err
+    assert "Stage 10: STOPPED" in output.out
+    assert "funded: no; balance: 0 sats" in output.out
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker == {
+        "network": "testnet",
+        "anchor_address": address,
+        "funding_address": address,
+        "funded": False,
+        "balance_sats": None,
+    }
+
+    # Run 2: funds claimed since; resume skips the network choice and
+    # goes straight to the funding wait for the recorded network.
+    result, seen, calls = _run_stage10_setup(
+        tmp_path, monkeypatch, _resume_responses(artifact)
+    )
+
+    assert result == 0
+    assert seen["network"] == []
+    assert seen["confirm"] == []
+    assert seen["wait"] == []
+    assert calls == [(address, "testnet")]
+    output = capsys.readouterr().out
+    assert "Resuming Stage 10: testnet funding" in output
+    assert "Funded: 100,000 sats visible" in output
+    assert "Stage 10: COMPLETE" in output
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker["funded"] is True
+    assert marker["balance_sats"] == 100_000
+
+
+def test_stage10_unknown_balance_is_not_zero(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_balance=None,
+        stage10_wait="s",
+    )
+
+    assert result == 1
+    assert len(seen["wait"]) == 1
+    assert len(calls) == 1
+    output = capsys.readouterr()
+    assert "Could not check the balance" in output.out
+    assert "does not guess" in output.out
+    assert "Funded:" not in output.out
+    assert "Stage 10: STOPPED" in output.out
+    assert "funded: no; balance: unknown" in output.out
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker["funded"] is False
+
+
+def test_stage10_unknown_then_recheck_funds(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_balance=[None, 100_000],
+        stage10_wait="c",
+    )
+
+    assert result == 0
+    assert len(seen["wait"]) == 1
+    assert len(calls) == 2
+    output = capsys.readouterr().out
+    assert output.count("Could not check the balance") == 1
+    assert "Funded: 100,000 sats visible" in output
+    assert "Stage 10: COMPLETE" in output
+
+
+def test_stage10_resume_funded_does_not_recheck(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    result, _, _ = _run_stage10_setup(
+        tmp_path, monkeypatch, _full_responses(artifact)
+    )
+    assert result == 0
+
+    def exploding_balance(address, network, **kwargs):
+        raise AssertionError("funded address must not be re-checked")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _resume_responses(artifact),
+        balance_fn=exploding_balance,
+    )
+
+    assert result == 0
+    assert seen["network"] == []
+    assert seen["confirm"] == []
+    assert seen["wait"] == []
+    assert calls == []
+    output = capsys.readouterr().out
+    assert "already confirmed on an earlier run" in output
+    assert "Stage 10: COMPLETE" in output
+
+
+def test_stage10_fork_stop_skips_stage10(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path, monkeypatch, [*_demo_responses(artifact), "2"]
+    )
+
+    assert result == 0
+    assert seen == {"network": [], "confirm": [], "wait": []}
+    assert calls == []
+    output = capsys.readouterr().out
+    assert "Stage 10:" not in output
+    assert not (tmp_path / "keys" / "stage10-funding.json").exists()
+
+
+def test_stage10_does_not_run_after_stage9_stop(tmp_path, monkeypatch, capsys):
+    from test_setup_stage9 import _run_stage9_setup
+
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _ = _run_stage9_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        totp_answers="wrong",
+    )
+
+    assert result == 1
+    output = capsys.readouterr().out
+    assert "Stage 9: STOPPED" in output
+    assert "Stage 10:" not in output
+    assert not (tmp_path / "keys" / "stage10-funding.json").exists()
+
+
+def test_stage10_funding_record_holds_no_secrets(tmp_path, monkeypatch):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _, _ = _run_stage10_setup(
+        tmp_path, monkeypatch, _full_responses(artifact)
+    )
+
+    assert result == 0
+    config = load_config(tmp_path / "keys" / "signer-config.json")
+    key_text = (tmp_path / "keys" / "anchor-private.wif").read_text(
+        encoding="utf-8"
+    ).strip()
+    marker_text = (tmp_path / "keys" / "stage10-funding.json").read_text(
+        encoding="utf-8"
+    )
+    assert key_text not in marker_text
+    assert config["totp"]["secret"] not in marker_text
+    assert "stage8-test-password" not in marker_text
+
+
+def test_stage10_funding_address_derivation():
+    key = PrivKey.generate()
+    testnet_address = key.address("testnet")
+    assert (
+        cli._stage10_funding_address(testnet_address, "testnet")
+        == testnet_address
+    )
+    assert (
+        cli._stage10_funding_address(testnet_address, "mainnet")
+        == key.address("mainnet")
+    )
+    # The mainnet form is the same key's address, not a new key.
+    assert cli._stage10_funding_address(
+        testnet_address, "mainnet"
+    ).startswith("1")
+    with pytest.raises(ValueError):
+        cli._stage10_funding_address("not an address", "mainnet")
+    with pytest.raises(ValueError):
+        # A mainnet address cannot be re-derived as a mainnet address:
+        # the derivation only ever starts from the testnet form.
+        cli._stage10_funding_address(key.address("mainnet"), "mainnet")
+
+
+def test_stage10_funding_record_mismatch_means_redo(tmp_path):
+    marker = tmp_path / "stage10-funding.json"
+    address = "mtTestAddress"
+
+    marker.write_text(
+        json.dumps(
+            {
+                "network": "testnet",
+                "anchor_address": address,
+                "funding_address": address,
+                "funded": True,
+                "balance_sats": 100_000,
+            }
+        ),
+        encoding="utf-8",
+    )
+    record = cli._stage10_funding_record(marker, address)
+    assert record is not None
+    assert record["network"] == "testnet"
+    assert record["funded"] is True
+    assert cli._stage10_funding_record(marker, "other") is None
+
+    marker.write_text(
+        json.dumps(
+            {
+                "network": "regtest",
+                "anchor_address": address,
+                "funding_address": address,
+                "funded": True,
+                "balance_sats": 100_000,
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert cli._stage10_funding_record(marker, address) is None
+
+    marker.write_text(
+        json.dumps(
+            {
+                "network": "testnet",
+                "anchor_address": address,
+                "funding_address": address,
+                "funded": "yes",
+                "balance_sats": 100_000,
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert cli._stage10_funding_record(marker, address) is None
+
+    marker.write_text("{not json", encoding="utf-8")
+    assert cli._stage10_funding_record(marker, address) is None
+    marker.unlink()
+    assert cli._stage10_funding_record(marker, address) is None
+
+
+def test_stage10_address_balance_sums_confirmed_and_unconfirmed():
+    seen_urls = []
+
+    def fake_request(method, url, body):
+        seen_urls.append((method, url))
+        if url.endswith("/confirmed/balance"):
+            return 200, b"123"
+        if url.endswith("/unconfirmed/balance"):
+            return 200, b"456"
+        raise AssertionError(f"unexpected url {url}")
+
+    assert (
+        cli._stage10_address_balance(
+            "mtTestAddress", "testnet", request_fn=fake_request
+        )
+        == 579
+    )
+    assert seen_urls == [
+        (
+            "GET",
+            "https://api.woc-ttn.bsvblockchain.tech/v1/bsv/test/address/"
+            "mtTestAddress/confirmed/balance",
+        ),
+        (
+            "GET",
+            "https://api.woc-ttn.bsvblockchain.tech/v1/bsv/test/address/"
+            "mtTestAddress/unconfirmed/balance",
+        ),
+    ]
+
+
+def test_stage10_address_balance_accepts_object_shape_and_mainnet_base():
+    seen_urls = []
+
+    def fake_request(method, url, body):
+        seen_urls.append(url)
+        if url.endswith("/confirmed/balance"):
+            return 200, b'{"confirmed": 10}'
+        return 200, b'{"unconfirmed": 20}'
+
+    assert (
+        cli._stage10_address_balance(
+            "1TestAddress", "mainnet", request_fn=fake_request
+        )
+        == 30
+    )
+    assert all(
+        url.startswith("https://api.whatsonchain.com/v1/bsv/main/address/")
+        for url in seen_urls
+    )
+
+
+@pytest.mark.parametrize(
+    "confirmed,unconfirmed",
+    [
+        ((404, b"not found"), (200, b"0")),
+        ((200, b"10"), (500, b"error")),
+        ((200, b"not json"), (200, b"0")),
+        ((200, b"-5"), (200, b"0")),
+        ((200, b"true"), (200, b"0")),
+        ((200, b"1.5"), (200, b"0")),
+    ],
+)
+def test_stage10_address_balance_failures_are_unknown(confirmed, unconfirmed):
+    def fake_request(method, url, body):
+        if url.endswith("/confirmed/balance"):
+            return confirmed
+        return unconfirmed
+
+    assert (
+        cli._stage10_address_balance(
+            "mtTestAddress", "testnet", request_fn=fake_request
+        )
+        is None
+    )
+
+
+def test_stage10_address_balance_request_error_is_unknown():
+    def failing_request(method, url, body):
+        raise ConnectionError("unreachable")
+
+    assert (
+        cli._stage10_address_balance(
+            "mtTestAddress", "testnet", request_fn=failing_request
+        )
+        is None
+    )
+
+
+def test_stage10_funding_amounts_are_single_named_constants():
+    # Decided by Rob, Dec 12, 2026 (open question 3, answered): the
+    # suggested mainnet funding is 10,000 sats (~20 anchors). The
+    # amount lives in one constant, so a future change is one edit —
+    # update this test with the constant if it ever changes.
+    assert cli._STAGE10_SUGGESTED_MAINNET_FUNDING_SATS == 10_000
+    assert cli._STAGE10_MIN_BALANCE_SATS == 500
+    assert cli._STAGE10_TTN_FAUCET_CLAIM_SATS == 100_000
+    assert cli._STAGE10_TTN_FAUCET_URL == _FAUCET_URL

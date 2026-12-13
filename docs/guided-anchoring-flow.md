@@ -24,7 +24,7 @@ from the demo to a real, anchored setup, with every human gate intact.
   approval; approval bound to the exact tx hash.
 - **Network choice (Rob, Dec 7):** testnet is the default; mainnet requires
   explicit confirmation so it is never accidental. Existing guards stay:
-  explicit `testnet|mainnet`, `AIGUARD_BSV_MAINNET_CONFIRM` plus
+  explicit `testnet|mainnet`, `SEALRUN_BSV_MAINNET_CONFIRM` plus
   `--confirm-mainnet` on the publishing path.
 - **Fresh key on the user's machine.** Real keys are generated locally during
   the flow, never transmitted, never derived from demo keys. Demo keys are

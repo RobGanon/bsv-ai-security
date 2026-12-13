@@ -2468,7 +2468,7 @@ def _setup_stage10(report: dict, stop) -> int:
     so a funded address is not re-asked and an unfunded one resumes
     at the funding wait for the recorded network. Mainnet
     confirmation is required again at signing time via the existing
-    guards (``AIGUARD_BSV_MAINNET_CONFIRM`` + ``--confirm-mainnet``)
+    guards (``SEALRUN_BSV_MAINNET_CONFIRM`` + ``--confirm-mainnet``)
     — this stage only adds the confirmation screen, and never signs
     anything itself.
     """

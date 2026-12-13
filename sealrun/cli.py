@@ -2210,7 +2210,7 @@ def _setup_stage9(report: dict, stop) -> int:
         # one-time display `signer init` performs. It is terminal output
         # only, never written to the report, journal, or a log.
         # codeql[py/clear-text-logging-sensitive-data]
-        print(_stage9_otpauth_uri(username, secret, digits=digits))
+        print(_stage9_otpauth_uri(username, secret, digits=digits))  # lgtm[py/clear-text-logging-sensitive-data]
         print(
             "Enter one code from your authenticator app to prove the "
             "enrollment. The code is checked, never stored, and the same "

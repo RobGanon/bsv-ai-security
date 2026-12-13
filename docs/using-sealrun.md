@@ -108,10 +108,11 @@ Every setup exit prints a self-check report, including stopped runs. It
 summarizes the checks and stages that actually ran, the key and artifact
 metadata, manifest/signing status, verification and launch results, and
 journal status. It never prints private key material and does not perform
-additional setup actions. Anchoring is reported as not performed by the
-wizard run itself: the first anchor is a separate step (see below).
+additional setup actions. Once Stage 11 runs, the report names the anchor
+txid, network, explorer link, and journal end_seq; a run that stops
+before Stage 11 still reports anchoring as not performed (see below).
 
-## Stages 8–10 — real keys and anchoring setup
+## Stages 8–11 — real keys, anchoring setup, and first anchor
 
 After the demo launch (Stage 7), the wizard offers to continue with real
 keys instead of stopping at the demo. See
@@ -132,11 +133,15 @@ design; in short:
   with that stated. A funded testnet address is re-checked on resume; the
   funding record is a hint, not a verdict.
 
-Stages 11 (first anchor) and 12 (summary + ongoing rhythm) and the
-`sealrun anchor` repeat command are not built yet: the wizard ends at
-"funded" and tells you the manual next step
-(`sealrun anchor-payload`, then the `sealrun signer expect` /
-`sealrun signer sign` ceremony, then broadcast).
+Stage 11 (first anchor) is built: the wizard asks for the faucet payout
+txid, shows the decoded anchor tx in plain language, hands it to the
+signing ceremony (username, password, and an authenticator-app code),
+broadcasts, and records the txid in the journal and in
+`state/anchors.json`. Anchor again later with `sealrun anchor` — the
+manual equivalent underneath is `sealrun anchor-payload`, then the
+`sealrun signer expect` / `sealrun signer sign` ceremony, then
+broadcast. Stage 12 (summary + ongoing rhythm) is still pending until
+slice 6.
 
 ## The example setup
 

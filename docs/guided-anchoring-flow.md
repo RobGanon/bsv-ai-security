@@ -1,7 +1,8 @@
 # Guided demo → real keys → anchoring flow: design
 
-Approved by Rob, December 11, 2026. Status: approved; build slices 1–4
-landed (design doc, stage 8, stage 9, stage 10); stages 11–12 not built yet.
+Approved by Rob, December 11, 2026. Status: approved; build slices 1–5
+landed (design doc, stage 8, stage 9, stage 10, stage 11 + `sealrun
+anchor`); stage 12 not built yet.
 
 ## Problem
 
@@ -135,11 +136,38 @@ TTN, the stage cannot complete there until the endpoint answers.
 
 ### Stage 11 — First anchor (ceremony)
 
-> Not built yet. The wizard currently ends at the end of stage 10
-> ("funded") and says so plainly, with the manual next step
-> (`sealrun anchor-payload`, then the `sealrun signer expect` /
-> `sealrun signer sign` ceremony, then broadcast). This section is the
-> design for the slice that builds it.
+As built (slice 5): the wizard runs the shared `_run_anchor_flow`
+after stage 10 completes, and `sealrun anchor` repeats the same flow
+later (see below). The funding UTXO is re-derived from the chain,
+never from the stage-10 marker: a previous broadcast record's stored
+`tx_hex` yields its change output, and the first anchor spends the
+faucet payout outpoint the user pastes at the stage-11 prompt — the
+value used downstream is always the chain-fetched value from
+`fetch_prev_output`, never a user-typed one. The unsigned tx is built
+by `Publisher.export_unsigned` (payload = current journal head,
+change back to the anchor address, 500-sat fee, refused above
+`min(2,000, load_fee_cap())` before export), shown in plain language
+(head hash, sequence range, release sequence, funding outpoint and
+value, change, fee, network, unsigned txid), then the expectation is
+recorded with `signer_cli.set_expectation` and the tx is approved in
+the ceremony via `sign_flow` with the recorded expectation only
+(username/password + TOTP, bound to the exact tx hash, no override),
+broadcast with `Publisher.broadcast_signed`, and recorded as an
+`anchor_broadcast` journal event (txid, head hash, sequence range,
+release sequence, network, explorer link) appended after broadcast
+only — plus the `state/anchors.json` record the broadcast itself
+writes. The explorer link is `https://test.whatsonchain.com/tx/{txid}`
+on testnet. A head that is already anchored reports the existing
+txid and builds nothing. Testnet only: mainnet stops before any tx
+is built ("mainnet signing is not enabled in this build: the signer
+refuses mainnet, so no mainnet anchor can be signed yet."). A funding
+output that covers the fee but leaves no change output is allowed as
+a one-output tx, with an explicit warning that the next anchor will
+need fresh funding. If the journal holds a `manifest_accepted`
+event, the stage-8 signed manifest and real public key are supplied
+for the binding check; if they are missing, the stage stops naming
+the files. There is no stage-11 marker file: the anchor-record store
+and the journal event are the record.
 
 - Wizard prepares the unsigned anchor tx: payload = current journal head,
   change back to the anchor address, fee within cap.
@@ -167,6 +195,18 @@ decoded-tx → ceremony → broadcast sequence against the existing
 signer config and journal. Same gates, same decoded-tx display. This
 is the command stage 12 teaches.
 
+As built (slice 5): `sealrun anchor` now exists. It shares the stage-11
+flow (`_run_anchor_flow`): `--journal` (default: the wizard journal
+path), `--config` (default: `keys/signer-config.json`),
+`--anchor-record` (default: `state/anchors.json`), `--manifest`
+(repeatable, default: the stage-8 signed manifest), `--public-key`
+(default: the stage-8 real public key), `--network` (default:
+testnet; mainnet refused), `--fee-sats` (default: 500),
+`--funding-txid` / `--funding-vout` (default 0, for the first anchor),
+`--woc-base` (a non-default endpoint requires `--confirm-mainnet`).
+When the wizard defaults do not exist it refuses with "run
+`sealrun setup` first"; explicit flags override.
+
 ## What this deliberately does not do
 
 - No BSV on-ramp inside setup (still queued separately; stage 10 mainnet
@@ -190,6 +230,7 @@ is the command stage 12 teaches.
    Landed in this slice.
 5. **Stage 11 + `sealrun anchor`** — prepare/decoded-tx/ceremony handoff/
    broadcast/record; repeat-anchor command shares the code path.
+   Landed December 13, 2026.
 6. **Stage 12 + docs** — summary screen, `docs/using-sealrun.md` and
    landing-page updates, tester walkthrough refresh.
 

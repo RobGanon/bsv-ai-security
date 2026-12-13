@@ -80,7 +80,23 @@ def _set_stage8_responses(
     ``stage10_balance`` is sats (an int) or None for an uncheckable
     balance. Tests that need a balance sequence install their own
     ``cli._stage10_address_balance`` fake after calling this helper.
+
+    Stage 11 is deliberately NOT run here: the shared harness's
+    journal is not a valid hash-chained journal (the fake launches
+    write plain "launch" marker lines, or nothing at all), and the
+    wizard passes no ``request_fn`` seam to the anchor flow, so the
+    real Stage 11 would stop every full wizard run in this file (and
+    in test_setup_stage9.py / test_setup_stage10.py, which reuse this
+    helper) at journal verification, before any Stage 8/9/10
+    assertion could run. The stub below returns 0 and leaves
+    ``report["stage11"]`` as "not run", so those tests keep asserting
+    exactly what they mean to (stages 8/9/10) and the self-check
+    report keeps its "stops before anchoring" line. Stage 11 itself
+    is covered end to end in tests/test_setup_stage11.py, whose
+    helper restores the real ``cli._setup_stage11`` after calling
+    this one and drives it with a valid journal plus a fake WoC.
     """
+    monkeypatch.setattr(cli, "_setup_stage11", lambda report, stop: 0)
     answers = iter(responses)
     sign_count = {"n": 0}
     type_back_queue = list(type_back) if isinstance(type_back, list) else None

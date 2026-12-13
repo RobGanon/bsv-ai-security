@@ -1776,6 +1776,7 @@ _PROGRESS_CHECKLIST_LINES = (
     "[ ] 8. Real manifest key — real keypair, re-seal, real launch",
     "[ ] 9. Anchor identity — signer config, TOTP enrollment",
     "[ ] 10. Network choice and funding — testnet faucet or mainnet funding",
+    "[ ] 11. First anchor — ceremony approval, broadcast, explorer link",
 )
 
 
@@ -1792,7 +1793,7 @@ def test_setup_progress_display_shows_checklist_and_one_tick_per_stage(
 
     output = capsys.readouterr()
     assert result == 0
-    assert output.out.count("SealRun setup — 10 stages") == 1
+    assert output.out.count("SealRun setup — 11 stages") == 1
     for line in _PROGRESS_CHECKLIST_LINES:
         assert output.out.count(line) == 1
     # No upfront sudo preflight: Stages 1-6 run unprivileged, and only
@@ -1835,7 +1836,7 @@ def test_setup_progress_display_marks_failing_stage_and_stops(
 
     output = capsys.readouterr()
     assert result == 1
-    assert output.out.count("SealRun setup — 10 stages") == 1
+    assert output.out.count("SealRun setup — 11 stages") == 1
     assert "[>] 1. Environment ..." in output.out
     assert "[✓] 1. Environment —" in output.out
     assert "[>] 2. Keys ..." in output.out

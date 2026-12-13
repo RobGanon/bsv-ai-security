@@ -720,8 +720,17 @@ def test_stage10_funding_address_validates_testnet_form():
 def test_stage10_completion_names_the_manual_next_step(
     tmp_path, monkeypatch, capsys
 ):
-    # B8: the wizard ends at "funded" and says so, with the manual
-    # next step and that `sealrun anchor` is coming.
+    # B8, as built in slice 5: the wizard continues to Stage 11 (the
+    # first anchor) on this run, and `sealrun anchor` repeats it
+    # later. The next-step wording names Stage 11 and both the
+    # `sealrun anchor` repeat command and the manual
+    # `sealrun anchor-payload` equivalent; "Stages 11–12" (the old
+    # "next build slice" phrasing) no longer appears.
+    # The "Anchoring: NOT PERFORMED" line is no longer asserted here:
+    # Stage 11 now runs in the real wizard, so the stage-10 test does
+    # not pin the anchoring report line — the stopped-before-anchoring
+    # line is pinned by
+    # test_setup_stage11.test_stage11_report_line_names_txid.
     artifact = tmp_path / "artifact.txt"
     artifact.write_text("demo", encoding="utf-8")
 
@@ -731,8 +740,9 @@ def test_stage10_completion_names_the_manual_next_step(
 
     assert result == 0
     output = capsys.readouterr().out
-    assert "Stages 11–12" in output
+    assert "What happens next: the first anchor." in output
+    assert "This wizard continues to Stage 11" in output
+    assert "Stages 11–12" not in output
     assert "sealrun anchor" in output
     assert "sealrun anchor-payload" in output
-    assert "Anchoring: NOT PERFORMED" in output
     assert "it is not built yet" not in output

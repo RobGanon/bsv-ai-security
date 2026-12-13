@@ -31,17 +31,22 @@ from .anchor import (
     verify_journal_against_anchor_chain,
 )
 from .broadcast import (
+    BroadcastError,
     FundingUTXO,
     WIFSigner,
     WoCBroadcaster,
     WOC_MAINNET_BASE,
     WOC_TTN_BASE,
     _urllib_request,
+    fetch_prev_output,
     validate_woc_network_base,
 )
 from .bsv import (
+    DUST_SATS,
     base58check_decode,
     base58check_encode,
+    build_p2pkh_script_for_address,
+    parse_tx,
     validate_network,
 )
 from .beef import (
@@ -72,6 +77,7 @@ from .publishing import (
 from .core import (
     VerificationError,
     _no_duplicate_object,
+    _read_jsonl,
     _run_event_detail,
     _validate_v2_event_detail,
     _verify_audit_events,
@@ -308,6 +314,7 @@ _SETUP_PROGRESS_STAGES = (
     (8, "Real manifest key", "real keypair, re-seal, real launch"),
     (9, "Anchor identity", "signer config, TOTP enrollment"),
     (10, "Network choice and funding", "testnet faucet or mainnet funding"),
+    (11, "First anchor", "ceremony approval, broadcast, explorer link"),
 )
 
 # Stage 8 (guided anchoring flow): paths for the real manifest signing
@@ -358,6 +365,25 @@ _STAGE10_SUGGESTED_MAINNET_FUNDING_SATS = 10_000
 # worth (~500 sats). The suggested mainnet amount above is a
 # suggestion, not the gate: a smaller real funding still anchors.
 _STAGE10_MIN_BALANCE_SATS = 500
+
+# Stage 11 (guided anchoring flow): the anchor-record store is the
+# persistent record of anchors (txid + tx_hex + status); the journal
+# `anchor_broadcast` event is the journal-side record. There is no
+# stage-11 marker file (decision D3): a third copy of the same fact
+# would only drift.
+_STAGE11_ANCHOR_RECORD = Path("state/anchors.json")
+# Fixed wizard fee: 500 sats per anchor, matching the walkthrough and
+# the `sealrun anchor` default. Refused above the effective cap
+# min(signer cap 2,000, load_fee_cap()) before any tx is built.
+_STAGE11_FEE_SATS = 500
+# The signer refuses mainnet unconditionally and no mainnet signer
+# config can be created, so stage 11 / `sealrun anchor` are testnet-only.
+# This is the stage-10 wording, reused verbatim so the refusal is the
+# same wherever the user meets it.
+_MAINNET_SIGNING_NOT_ENABLED = (
+    "mainnet signing is not enabled in this build: the signer refuses "
+    "mainnet, so no mainnet anchor can be signed yet."
+)
 
 
 def _stage8_key_id(public_key: bytes) -> str:
@@ -1539,11 +1565,32 @@ def _setup_self_check_report(report: dict) -> None:
         else:
             print(f"Stage 10: {status} — {detail}; funding NOT CHECKED")
 
-    print(
-        "Anchoring: NOT PERFORMED — this wizard run stops before "
-        "anchoring; the first anchor is a separate step, see "
-        "docs/guided-anchoring-flow.md"
-    )
+    stage11 = report.get("stage11")
+    if (
+        stage11 is not None
+        and stage11.get("status") == "complete"
+        and stage11.get("txid")
+    ):
+        print(
+            f"Anchoring: ANCHORED — txid {stage11['txid']} "
+            f"({stage11.get('network')}); explorer "
+            f"{stage11.get('explorer_url')}; journal "
+            f"{stage11.get('journal')} end_seq {stage11.get('end_seq')}"
+        )
+    elif stage11 is not None and stage11.get("status") not in (
+        None,
+        "not run",
+    ):
+        print(
+            "Anchoring: NOT PERFORMED — "
+            f"{stage11.get('detail') or 'Stage 11 stopped'}"
+        )
+    else:
+        print(
+            "Anchoring: NOT PERFORMED — this wizard run stops before "
+            "anchoring; the first anchor is a separate step, see "
+            "docs/guided-anchoring-flow.md"
+        )
     journal = report["journal"]
     path = journal["path"] if journal["path"] is not None else "not created"
     print(f"Journal: {path} — {journal['status']}")
@@ -2564,19 +2611,26 @@ def _stage10_explorer_url(network: str, address: str) -> str:
 
 
 def _stage10_print_next_steps() -> None:
-    """The guided flow ends at stage 10 in this build: stages 11
-    (first anchor) and 12 (summary + rhythm) are not built yet, and
-    there is no `sealrun anchor` command. Say so plainly, with the
-    manual next step, instead of leaving the user at "funded" with
-    nowhere to go. Printed on both the first-time and the resumed
-    completion paths."""
+    """Stage 10 is funded; Stage 11 (first anchor) is the next step.
+
+    The wizard continues to Stage 11 on this run, and `sealrun anchor`
+    repeats the same anchor later. Stage 12 (summary + ongoing rhythm)
+    is the next build slice. The manual equivalent — `sealrun
+    anchor-payload`, then `sealrun signer expect` / `sealrun signer
+    sign`, then broadcast — is documented in
+    docs/guided-anchoring-flow.md. Printed on both the first-time and
+    the resumed completion paths."""
     print(
-        "\nWhat happens next: the first anchor is a separate step, not "
-        "part of this wizard run yet. Stages 11–12 and the `sealrun "
-        "anchor` repeat command are the next build slice. Until then, "
-        "anchor manually: `sealrun anchor-payload` to prepare the "
-        "payload, then `sealrun signer expect` / `sealrun signer sign` "
-        "for the ceremony approval, then broadcast — see "
+        "\nWhat happens next: the first anchor. This wizard continues "
+        "to Stage 11, which asks for the faucet payout txid, shows the "
+        "decoded anchor tx in plain language, and hands it to the "
+        "signing ceremony (username, password, and an "
+        "authenticator-app code) before broadcasting — or anchor later "
+        "with `sealrun anchor`. Note the faucet payout txid now: "
+        "Stage 11 will ask for it. Stage 12 (summary + ongoing "
+        "rhythm) is the next build slice. The manual equivalent is "
+        "`sealrun anchor-payload`, then `sealrun signer expect` / "
+        "`sealrun signer sign`, then broadcast — see "
         "docs/guided-anchoring-flow.md."
     )
 
@@ -2644,9 +2698,9 @@ def _setup_stage10(report: dict, stop) -> int:
     if record is not None and record["funded"] is True:
         # Funded on an earlier run: re-check the balance. The record
         # is unsigned JSON and the funds may have moved since, so it
-        # is a resume hint, not a verdict — and the stage-11
-        # re-derivation that was supposed to catch staleness is not
-        # built yet. An uncheckable balance stops; a balance below one
+        # is a resume hint, not a verdict — and stage 11 re-derives
+        # the funding UTXO from the chain instead of trusting this
+        # record. An uncheckable balance stops; a balance below one
         # anchor's worth returns to the funding wait.
         balance = _stage10_address_balance(
             record["funding_address"], record["network"]
@@ -2888,12 +2942,795 @@ def _setup_stage10(report: dict, stop) -> int:
         f"{network} funding confirmed: "
         f"{stage10['balance_sats']:,} sats at {funding_address}"
     )
-    # The guided flow ends here in this build: stages 11 (first
-    # anchor) and 12 (summary + rhythm) are not built yet, and there
-    # is no `sealrun anchor` command. Say so plainly, with the manual
-    # next step, instead of leaving the user at "funded" with nowhere
-    # to go.
+    # Stage 11 (first anchor) runs next in this wizard; `sealrun
+    # anchor` repeats it later. Point at it instead of leaving the
+    # user at "funded" with nowhere to go.
     _stage10_print_next_steps()
+    return 0
+
+
+def _stage11_explorer_url(txid: str) -> str:
+    """Whatsonchain explorer link for an anchor tx (decision D4)."""
+    return f"https://test.whatsonchain.com/tx/{txid}"
+
+
+def _run_anchor_flow(
+    *,
+    journal,
+    signer_config,
+    anchor_record,
+    manifest_paths,
+    public_key_path,
+    network,
+    fee_sats: int = 500,
+    funding_txid: str | None = None,
+    funding_vout: int = 0,
+    woc_base: str | None = None,
+    request_fn=None,
+    input_fn=None,
+    getpass_fn=None,
+    output_fn=None,
+) -> dict:
+    """Shared stage-11 / `sealrun anchor` flow (slice 5).
+
+    Prepare the unsigned anchor tx for the current journal head,
+    show it in plain language, record the expectation with the
+    ceremony, hand the tx to the ceremony for approval
+    (username/password + TOTP, bound to the exact tx hash), broadcast
+    the signed tx, and record the txid in the journal
+    (`anchor_broadcast` event) and in the anchor-record store.
+
+    The funding UTXO is re-derived from the chain, never from the
+    stage-10 marker (`keys/stage10-funding.json` is never read here):
+    a previous broadcast record's stored `tx_hex` yields its change
+    output (repeat anchor), and the first anchor spends the faucet
+    payout outpoint the user pastes (decision D1), verified on chain
+    with `fetch_prev_output` in both cases. The value used downstream
+    is always the chain-fetched value, never a user-typed one.
+
+    Returns {"status": "anchored" | "already_anchored" | "stopped",
+    "txid", "head_hash", "start_seq", "end_seq", "release_seq",
+    "network", "explorer_url", "detail"}. "stopped" is fail-closed and
+    resumable: nothing was signed or broadcast, or the broadcast
+    failed with the record left pending. Testnet only: mainnet stops
+    before any tx is built.
+    """
+    # Lazy import, like stage 9's: the signer is the ceremony's
+    # module, and this flow only touches it from here.
+    from .signer_cli import SignerError, load_config, set_expectation, sign_flow
+
+    output = output_fn or print
+    ask = input_fn or input
+    journal_path = Path(journal)
+    anchor_record_path = Path(anchor_record)
+
+    def stopped(detail: str, **fields) -> dict:
+        result = {
+            "status": "stopped",
+            "txid": None,
+            "head_hash": None,
+            "start_seq": None,
+            "end_seq": None,
+            "release_seq": None,
+            "network": network,
+            "explorer_url": None,
+            "detail": detail,
+        }
+        result.update(fields)
+        return result
+
+    # Network: testnet only. Mainnet stops before any tx is built,
+    # with the stage-10 wording.
+    if network == "mainnet":
+        return stopped(_MAINNET_SIGNING_NOT_ENABLED)
+    if network != "testnet":
+        return stopped(
+            f"unknown network {network!r}: stage 11 anchors on testnet only"
+        )
+
+    # Fee: refuse above the effective cap before export. The signer
+    # cap (2,000 sats) binds first in practice; SEALRUN_BSV_MAX_FEE_SAT
+    # can lower the effective cap below it (decision D6).
+    try:
+        effective_cap = min(2000, load_fee_cap())
+    except Exception as exc:  # noqa: BLE001 - a broken cap config stops the flow
+        return stopped(f"cannot determine the fee cap: {exc}")
+    if (
+        not isinstance(fee_sats, int)
+        or isinstance(fee_sats, bool)
+        or fee_sats < 0
+    ):
+        return stopped(f"fee must be a non-negative integer, got {fee_sats!r}")
+    if fee_sats > effective_cap:
+        return stopped(
+            f"fee {fee_sats:,} sats exceeds the effective anchor fee cap "
+            f"of {effective_cap:,} sats (signer cap 2,000 sats; "
+            "SEALRUN_BSV_MAX_FEE_SAT can lower it further)"
+        )
+
+    # Journal: read + hash-chain-verify. The head hash and the last
+    # event drive the idempotency checks below.
+    try:
+        events = _read_jsonl(journal_path)
+        _verify_audit_events(events)
+    except FileNotFoundError:
+        return stopped(f"journal not found: {journal_path}")
+    except (OSError, VerificationError) as exc:
+        return stopped(f"journal cannot be read or verified: {exc}")
+    if not events:
+        return stopped(f"journal is empty: {journal_path}")
+    head_hash = str(events[-1]["event_hash"]).lower()
+    last_event = events[-1]
+    has_acceptance = any(
+        isinstance(event, dict)
+        and event.get("event_type") == MANIFEST_ACCEPTED_EVENT_TYPE
+        for event in events
+    )
+
+    # Signer config: load it; the config is testnet-only by
+    # construction, but check rather than assume.
+    try:
+        config = load_config(signer_config)
+    except (OSError, SignerError, ValueError) as exc:
+        return stopped(f"signer config cannot be loaded: {exc}")
+    if config.get("network") == "mainnet":
+        return stopped(_MAINNET_SIGNING_NOT_ENABLED)
+    if config.get("network") != "testnet":
+        return stopped(
+            "signer config network is not testnet: "
+            f"{config.get('network')!r}"
+        )
+    anchor_address = config.get("anchor_address")
+    if not isinstance(anchor_address, str) or not anchor_address:
+        return stopped("signer config has no anchor address")
+
+    # Anchor-record store: read it (missing file = no anchor yet).
+    # The store is the source of truth for the anchor itself.
+    store_anchors: list[dict] = []
+    if anchor_record_path.exists():
+        try:
+            store = _read_json(anchor_record_path)
+        except (OSError, VerificationError) as exc:
+            return stopped(f"anchor record store is unreadable: {exc}")
+        if not isinstance(store, dict) or not isinstance(
+            store.get("anchors"), list
+        ):
+            return stopped(
+                "anchor record store is corrupt: expected a JSON object "
+                f"with an anchors list: {anchor_record_path}"
+            )
+        store_anchors = [
+            record for record in store["anchors"] if isinstance(record, dict)
+        ]
+    broadcast_records = [
+        record
+        for record in store_anchors
+        if record.get("status") == "broadcast"
+    ]
+    latest_broadcast = broadcast_records[-1] if broadcast_records else None
+
+    # Manifests / public key (acceptance binding, anchor.py §2.2).
+    # Resolved here, before the idempotency check below: branch (a)
+    # re-derives the stored record's payload with them, so an
+    # acceptance in the journal is bound the same way for a stored
+    # record as for a fresh anchor. The pair goes together; a missing
+    # file fails closed only when the journal holds an acceptance that
+    # needs binding (decision D8) — a pure wizard journal has none,
+    # so absent defaults are simply not supplied. Explicitly-passed
+    # paths are checked for existence by the `sealrun anchor`
+    # dispatch before this call.
+    manifest_list = list(manifest_paths) if manifest_paths else []
+    if bool(manifest_list) != bool(public_key_path):
+        return stopped(
+            "--manifest and --public-key go together: supply the signed "
+            "manifest envelopes and the manifest-signing public key, or "
+            "neither"
+        )
+    missing = [
+        str(path) for path in manifest_list if not Path(path).is_file()
+    ]
+    if public_key_path is not None and not Path(public_key_path).is_file():
+        missing.append(str(public_key_path))
+    if missing and has_acceptance:
+        return stopped(
+            "journal contains a manifest_accepted event, but the signed "
+            "manifest / public key needed to check its binding "
+            f"is missing: {', '.join(missing)}. Re-supply them with "
+            "--manifest and --public-key."
+        )
+    manifests = None
+    public_key = None
+    existing_manifests = [
+        path for path in manifest_list if Path(path).is_file()
+    ]
+    if (
+        existing_manifests
+        and public_key_path is not None
+        and Path(public_key_path).is_file()
+    ):
+        try:
+            manifests = [_read_json(Path(path)) for path in existing_manifests]
+            public_key = load_public_key(Path(public_key_path))
+        except (OSError, VerificationError) as exc:
+            return stopped(
+                f"signed manifest / public key cannot be loaded: {exc}"
+            )
+
+    # Idempotency (decision D2). (a) A broadcast record for this head
+    # hash: the head is already anchored. (b) The journal's last event
+    # is the anchor_broadcast event for the latest broadcast record
+    # (same txid, same end_seq) with nothing after it: the head has
+    # advanced past the anchor only by the anchor event itself.
+    # Either way: report the existing txid, build nothing, append
+    # nothing.
+    for record in broadcast_records:
+        record_head = record.get("head_hash")
+        if isinstance(record_head, str) and record_head.lower() == head_hash:
+            # A stored record is only believed after it has been
+            # re-derived from the journal (the A1 rule
+            # Publisher.build_checkpoint enforces): the store is a
+            # local file the threat model treats as attacker-writable,
+            # so a record claiming this head is already broadcast
+            # must reproduce the journal-derived payload before the
+            # flow acts on it. Its txid must be 64-hex, and the
+            # payload re-derived for the record's own
+            # (start_seq, end_seq, prev_txid) — against the
+            # already-read journal snapshot, with the manifests /
+            # public key resolved above so acceptances are bound —
+            # must equal the record's payload_hex. A record that
+            # fails any of that stops fail-closed ("store
+            # inconsistent with the journal"); it is never reported
+            # as anchored.
+            txid = record.get("txid")
+            if not isinstance(txid, str) or not HEX_64.fullmatch(txid):
+                return stopped(
+                    "anchor record store is inconsistent with the "
+                    "journal: the stored broadcast record for the "
+                    "current head has no usable txid; refusing to "
+                    "report the head as anchored"
+                )
+            record_start = record.get("start_seq")
+            record_end = record.get("end_seq")
+            record_prev = record.get("prev_txid")
+            record_payload = record.get("payload_hex")
+            if (
+                not isinstance(record_start, int)
+                or isinstance(record_start, bool)
+                or not isinstance(record_end, int)
+                or isinstance(record_end, bool)
+                or not isinstance(record_prev, str)
+                or not HEX_64.fullmatch(record_prev)
+                or not isinstance(record_payload, str)
+            ):
+                return stopped(
+                    "anchor record store is inconsistent with the "
+                    "journal: the stored broadcast record for the "
+                    "current head is malformed; refusing to report "
+                    "the head as anchored"
+                )
+            try:
+                rederived = create_anchor_payload(
+                    journal_path,
+                    start_seq=record_start,
+                    prev_txid=record_prev,
+                    manifests=manifests,
+                    public_key=public_key,
+                    end_seq=record_end,
+                    events=events,
+                )["payload_hex"]
+            except (VerificationError, ValueError, TypeError) as exc:
+                return stopped(
+                    "anchor record store is inconsistent with the "
+                    "journal: the stored broadcast record for the "
+                    "current head cannot be re-derived from the "
+                    f"journal ({exc}); refusing to report the head "
+                    "as anchored"
+                )
+            if rederived != record_payload:
+                return stopped(
+                    "anchor record store is inconsistent with the "
+                    "journal: the stored broadcast record for the "
+                    "current head does not match the payload derived "
+                    "from the journal; refusing to report the head "
+                    "as anchored"
+                )
+            detail = (
+                f"journal head already anchored as {txid}; nothing "
+                "built, nothing appended"
+            )
+            output(detail)
+            return {
+                "status": "already_anchored",
+                "txid": txid,
+                "head_hash": head_hash,
+                "start_seq": record.get("start_seq"),
+                "end_seq": record.get("end_seq"),
+                "release_seq": record.get("release_seq"),
+                "network": "testnet",
+                "explorer_url": (
+                    _stage11_explorer_url(txid)
+                    if isinstance(txid, str)
+                    else None
+                ),
+                "detail": detail,
+            }
+    if latest_broadcast is not None and last_event.get("event_type") == (
+        "anchor_broadcast"
+    ):
+        try:
+            last_detail = json.loads(last_event.get("detail") or "")
+        except ValueError:
+            last_detail = None
+        if (
+            isinstance(last_detail, dict)
+            and last_detail.get("txid") == latest_broadcast.get("txid")
+            and last_detail.get("end_seq") == latest_broadcast.get("end_seq")
+        ):
+            txid = latest_broadcast.get("txid")
+            # Same bar as branch (a): a txid that is not 64-hex is
+            # not a txid, so the head is not reported as anchored.
+            if not isinstance(txid, str) or not HEX_64.fullmatch(txid):
+                return stopped(
+                    "anchor record store is inconsistent with the "
+                    "journal: the latest broadcast record has no "
+                    "usable txid; refusing to report the head as "
+                    "anchored"
+                )
+            detail = (
+                f"journal head already anchored as {txid}; nothing "
+                "built, nothing appended"
+            )
+            output(detail)
+            return {
+                "status": "already_anchored",
+                "txid": txid,
+                "head_hash": latest_broadcast.get("head_hash"),
+                "start_seq": latest_broadcast.get("start_seq"),
+                "end_seq": latest_broadcast.get("end_seq"),
+                "release_seq": latest_broadcast.get("release_seq"),
+                "network": "testnet",
+                "explorer_url": (
+                    _stage11_explorer_url(txid)
+                    if isinstance(txid, str)
+                    else None
+                ),
+                "detail": detail,
+            }
+
+    # Funding UTXO, re-derived from the chain. Precedence: an
+    # explicitly supplied outpoint wins; else the previous broadcast
+    # record's change output (repeat anchor); else the faucet payout
+    # outpoint the user pastes (first anchor, decision D1).
+    if funding_txid is not None:
+        if not isinstance(funding_txid, str) or not HEX_64.fullmatch(
+            funding_txid.strip()
+        ):
+            return stopped(
+                f"funding txid must be 64 hexadecimal characters, got "
+                f"{funding_txid!r}"
+            )
+        if (
+            not isinstance(funding_vout, int)
+            or isinstance(funding_vout, bool)
+            or not 0 <= funding_vout <= 0xFFFFFFFF
+        ):
+            return stopped(f"funding vout must be a uint32, got {funding_vout!r}")
+        funding_txid_resolved = funding_txid.strip().lower()
+        funding_vout_resolved = funding_vout
+    elif latest_broadcast is not None:
+        prev_tx_hex = latest_broadcast.get("tx_hex")
+        prev_txid = latest_broadcast.get("txid")
+        if not isinstance(prev_tx_hex, str) or not prev_tx_hex:
+            return stopped(
+                "previous anchor record has no stored tx_hex, so the "
+                "funding UTXO (its change output) cannot be derived; "
+                "re-run with an explicit --funding-txid"
+            )
+        if not isinstance(prev_txid, str) or not HEX_64.fullmatch(prev_txid):
+            return stopped(
+                "previous anchor record has no usable txid; re-run with "
+                "an explicit --funding-txid"
+            )
+        try:
+            prev_tx = parse_tx(bytes.fromhex(prev_tx_hex))
+        except ValueError as exc:
+            return stopped(
+                f"previous anchor tx_hex does not parse: {exc}; re-run "
+                "with an explicit --funding-txid"
+            )
+        change_outs = [
+            (index, out)
+            for index, out in enumerate(prev_tx.outputs)
+            if not (out.script and out.script[0] == 0x6A)
+        ]
+        if len(change_outs) != 1:
+            return stopped(
+                "previous anchor tx has "
+                f"{len(change_outs)} non-OP_RETURN outputs, expected "
+                "exactly one change output; re-run with an explicit "
+                "--funding-txid"
+            )
+        funding_txid_resolved = prev_txid.lower()
+        funding_vout_resolved = change_outs[0][0]
+    else:
+        # First anchor: the funding outpoint is the faucet payout, and
+        # its txid is known only to the faucet response / the user.
+        # Ask for it; the value is re-fetched from the chain below,
+        # never taken from the user.
+        output(
+            "First anchor: the funding payment is the faucet payout to "
+            f"{anchor_address}."
+        )
+        try:
+            pasted = (
+                ask(
+                    "Paste the faucet payout txid (the txid the faucet "
+                    "showed when you claimed): "
+                )
+                or ""
+            ).strip().lower()
+        except EOFError:
+            return stopped("no faucet payout txid was pasted")
+        if not pasted:
+            return stopped(
+                "no faucet payout txid was pasted; stage 10 told you to "
+                "note it — claim again or find it in the faucet response "
+                "and re-run"
+            )
+        if not HEX_64.fullmatch(pasted):
+            return stopped(
+                "faucet payout txid must be 64 hexadecimal characters"
+            )
+        try:
+            vout_answer = (
+                ask(
+                    "Which output (vout) of that payout paid the anchor "
+                    "address? [Enter=0]: "
+                )
+                or ""
+            ).strip()
+        except EOFError:
+            return stopped("no funding vout was given")
+        if vout_answer == "":
+            funding_vout_resolved = 0
+        else:
+            try:
+                funding_vout_resolved = int(vout_answer, 10)
+            except ValueError:
+                return stopped(
+                    f"funding vout must be an integer, got {vout_answer!r}"
+                )
+            if not 0 <= funding_vout_resolved <= 0xFFFFFFFF:
+                return stopped(
+                    f"funding vout must be a uint32, got {vout_answer!r}"
+                )
+        funding_txid_resolved = pasted
+
+    # Verify the outpoint on chain: the fetched script must pay to the
+    # anchor address, and the fetched value is the value used
+    # downstream. Any fetch failure stops, resumable; never invent a
+    # value. (Spent-ness cannot be checked here: WoC-TTN's unspent
+    # index is broken, so a spent outpoint is caught at broadcast,
+    # when the network refuses the double-spend.)
+    woc = woc_base or WOC_TTN_BASE
+    try:
+        script_hex, funding_value = fetch_prev_output(
+            woc,
+            funding_txid_resolved,
+            funding_vout_resolved,
+            request_fn,
+        )
+    except BroadcastError as exc:
+        return stopped(
+            "cannot verify the funding output on chain: "
+            f"{exc}. Nothing was built; check the outpoint and re-run."
+        )
+    try:
+        expected_script = build_p2pkh_script_for_address(
+            anchor_address, network="testnet"
+        )
+        fetched_script = bytes.fromhex(script_hex)
+    except (ValueError, TypeError) as exc:
+        return stopped(f"funding output script cannot be checked: {exc}")
+    if fetched_script != expected_script:
+        return stopped(
+            "funding output "
+            f"{funding_txid_resolved}:{funding_vout_resolved} does not "
+            "pay to the anchor address "
+            f"{anchor_address}; the funding outpoint must be the "
+            "previous anchor's change output, or the faucet payout to "
+            "that address"
+        )
+    if funding_value < fee_sats:
+        return stopped(
+            f"funding output holds {funding_value:,} sats, less than "
+            f"the {fee_sats:,}-sat fee; fund the anchor address and "
+            "re-run"
+        )
+    # Effective fee: change below the dust limit is absorbed into the
+    # fee (bsv.build_anchor_unsigned), so in the one-output case the
+    # real fee is the whole funding value, not fee_sats. The cap
+    # check must use the real fee: with --fee-sats 2000 and funding
+    # of 2,000-2,545 sats the real fee is up to 2,545 sats, which
+    # the nominal check above lets through. Refuse before export.
+    effective_fee = (
+        funding_value if funding_value - fee_sats < DUST_SATS else fee_sats
+    )
+    if effective_fee > effective_cap:
+        return stopped(
+            f"effective fee {effective_fee:,} sats exceeds the effective "
+            f"anchor fee cap of {effective_cap:,} sats (signer cap 2,000 "
+            "sats; SEALRUN_BSV_MAX_FEE_SAT can lower it further): the "
+            f"funding output holds {funding_value:,} sats and the "
+            f"{fee_sats:,}-sat fee leaves change below the "
+            f"{DUST_SATS:,}-sat dust limit, so the remainder is absorbed "
+            "into the fee"
+        )
+    one_output = funding_value < fee_sats + DUST_SATS
+    if one_output:
+        output(
+            "WARNING: the funding output covers the fee but leaves no "
+            "change output (the remainder is below the 546-sat dust "
+            "limit), so this anchor is a one-output tx. The next "
+            "anchor will need fresh funding — there is no change "
+            "output to spend."
+        )
+
+    # Build the unsigned tx. export_unsigned runs build_checkpoint
+    # (payload = current journal head, chain position from the record
+    # store) and re-fetches the funding output itself.
+    try:
+        publisher = Publisher(
+            PublisherConfig(
+                journal=journal_path,
+                anchor_record=anchor_record_path,
+                manifests=tuple(manifests) if manifests is not None else (),
+                public_key=public_key,
+            )
+        )
+        exported = publisher.export_unsigned(
+            funding_txid=funding_txid_resolved,
+            funding_vout=funding_vout_resolved,
+            change_address=anchor_address,
+            fee_sats=fee_sats,
+            woc_base=woc,
+            network="testnet",
+            request_fn=request_fn,
+        )
+    except (PublisherError, VerificationError) as exc:
+        return stopped(f"cannot prepare the unsigned anchor tx: {exc}")
+    payload = exported["payload"]
+    payload_hex = payload["payload_hex"]
+    unsigned_hex = exported["unsigned_hex"]
+    unsigned_txid = exported["unsigned_txid"]
+    if exported["funding_value"] != funding_value:
+        return stopped(
+            "funding output value changed between the chain check and "
+            "the export "
+            f"({funding_value:,} vs {exported['funding_value']:,} sats); "
+            "nothing was signed — re-run"
+        )
+
+    # Plain-language decoded-tx display, before the ceremony. This is
+    # the wizard's display, not the signer's format_review (that runs
+    # at signing time, inside sign_flow).
+    change_sats = funding_value - fee_sats
+    if change_sats >= DUST_SATS:
+        change_text = (
+            f"{change_sats:,} sats back to the anchor address "
+            f"{anchor_address} (change)"
+        )
+    else:
+        change_text = (
+            "no change output — the remainder is below dust and is "
+            "absorbed into the fee"
+        )
+    output("\nAnchor transaction (unsigned — nothing is approved yet):")
+    output(f"  Anchoring journal head: {payload['head_hash']}")
+    output(
+        "  Sequence range: "
+        f"{payload['start_seq']}..{payload['end_seq']} "
+        f"(release sequence {payload['release_seq']})"
+    )
+    output(f"  Previous anchor: {payload['prev_txid']}")
+    output(
+        "  Funding: "
+        f"{funding_txid_resolved}:{funding_vout_resolved} "
+        f"({funding_value:,} sats, verified on chain)"
+    )
+    output(f"  Change: {change_text}")
+    output(f"  Fee: {effective_fee:,} sats (cap {effective_cap:,} sats)")
+    output("  Network: testnet")
+    output(
+        "  Unsigned txid (cross-check against the signer display): "
+        f"{unsigned_txid}"
+    )
+
+    # Record the expectation with the chain-fetched value, then hand
+    # off to the ceremony with the recorded expectation only — never
+    # an override, so sign_flow checks against what was recorded here
+    # (expected_source == "recorded", no override banner).
+    try:
+        set_expectation(
+            signer_config,
+            prev_txid=payload["prev_txid"],
+            utxo_txid=funding_txid_resolved,
+            utxo_vout=funding_vout_resolved,
+            utxo_value=funding_value,
+            expected_payload_hex=payload_hex,
+        )
+    except SignerError as exc:
+        return stopped(
+            f"signer refused the expectation: {exc}. Nothing was "
+            "signed; the recorded expectation stays in place — re-run "
+            "to try again."
+        )
+    try:
+        signed_hex = sign_flow(
+            signer_config,
+            unsigned_hex,
+            input_fn=input_fn,
+            getpass_fn=getpass_fn,
+            output_fn=output,
+            network="testnet",
+        )
+    except SignerError as exc:
+        return stopped(
+            f"signing stopped: {exc}. Nothing was broadcast; the "
+            "recorded expectation stays in place — re-run to try again."
+        )
+    except (EOFError, KeyboardInterrupt):
+        return stopped(
+            "signing stopped: no approval was given. Nothing was "
+            "broadcast; the recorded expectation stays in place — "
+            "re-run to try again."
+        )
+
+    # Broadcast the signed tx. broadcast_signed rebuilds the expected
+    # unsigned tx fresh, so a journal that advanced after the export
+    # refuses the stale signed tx here instead of broadcasting it.
+    try:
+        record = publisher.broadcast_signed(
+            signed_hex=signed_hex,
+            funding_txid=funding_txid_resolved,
+            funding_vout=funding_vout_resolved,
+            change_address=anchor_address,
+            fee_sats=fee_sats,
+            woc_base=woc,
+            network="testnet",
+            request_fn=request_fn,
+        )
+    except (PublisherError, VerificationError) as exc:
+        return stopped(
+            f"broadcast failed: {exc}. The anchor record stays pending "
+            "— re-run to retry."
+        )
+    txid = record.get("txid")
+    if not isinstance(txid, str) or not HEX_64.fullmatch(txid):
+        return stopped(
+            "broadcast returned no usable txid; the anchor record "
+            f"store is {anchor_record_path}"
+        )
+    explorer_url = _stage11_explorer_url(txid)
+    detail_obj = {
+        "txid": txid,
+        "head_hash": payload["head_hash"],
+        "start_seq": payload["start_seq"],
+        "end_seq": payload["end_seq"],
+        "release_seq": payload["release_seq"],
+        "prev_txid": payload["prev_txid"],
+        "network": "testnet",
+        "explorer_url": explorer_url,
+    }
+    # Record the txid in the journal AFTER broadcast only — a failed
+    # broadcast must never leave a journal event claiming an anchor.
+    journal_warning = None
+    try:
+        append_audit_event(
+            journal_path,
+            "anchor_broadcast",
+            json.dumps(detail_obj, sort_keys=True),
+        )
+    except (OSError, VerificationError) as exc:
+        journal_warning = (
+            "WARNING: the anchor broadcast, but the journal event "
+            f"could not be recorded ({exc}). The txid is recorded in "
+            f"the anchor record store ({anchor_record_path}); "
+            "re-running `sealrun anchor` will report this anchor as "
+            "already anchored."
+        )
+        output(journal_warning)
+    output(f"\nAnchored: {txid}")
+    output(f"Explorer: {explorer_url}")
+    output(f"Journal: {journal_path} (end_seq {payload['end_seq']})")
+    detail = (
+        f"anchored txid {txid} (testnet); explorer {explorer_url}; "
+        f"journal {journal_path} end_seq {payload['end_seq']}"
+    )
+    if journal_warning is not None:
+        detail += "; journal event could not be recorded (see warning)"
+    return {
+        "status": "anchored",
+        "txid": txid,
+        "head_hash": payload["head_hash"],
+        "start_seq": payload["start_seq"],
+        "end_seq": payload["end_seq"],
+        "release_seq": payload["release_seq"],
+        "network": "testnet",
+        "explorer_url": explorer_url,
+        "detail": detail,
+    }
+
+
+def _setup_stage11(report: dict, stop) -> int:
+    """Stage 11 — first anchor (guided anchoring flow).
+
+    Runs after Stage 10 completes. Resolves the wizard inputs from
+    the report (journal from Stage 8, signer config from Stage 9,
+    network from Stage 10), runs the shared anchor flow, and records
+    the result in ``report["stage11"]`` for the self-check report.
+    Every stop is fail-closed and resumable by re-running setup.
+    """
+    report["current_stage"] = "Stage 11 — first anchor"
+    stage11 = report["stage11"]
+    stage11["status"] = "in progress"
+
+    def stop11(detail: str, code: int = 1) -> int:
+        stage11["status"] = "stopped"
+        stage11["detail"] = detail
+        return stop("Stage 11 — first anchor", detail, code)
+
+    _setup_progress_start(11, "First anchor")
+    print("\nStage 11 — First anchor")
+    journal8 = report["stage8"].get("journal") or {}
+    journal = journal8.get("path") or _setup_journal_path_for_report()
+    config_path = report["stage9"].get("config_path") or _STAGE9_SIGNER_CONFIG
+    network = report["stage10"].get("network")
+    if journal is None:
+        return stop11("no journal path is recorded; cannot anchor without a journal")
+    if network is None:
+        return stop11("Stage 10 network is missing; cannot anchor without a network")
+    result = _run_anchor_flow(
+        journal=journal,
+        signer_config=config_path,
+        anchor_record=_STAGE11_ANCHOR_RECORD,
+        manifest_paths=[_STAGE8_SIGNED_MANIFEST],
+        public_key_path=_STAGE8_PUBLIC_KEY,
+        network=network,
+        fee_sats=_STAGE11_FEE_SATS,
+    )
+    if result["status"] == "stopped":
+        return stop11(result["detail"])
+    # Belt and braces on the M1 fix: stage 11 must never be marked
+    # complete with a txid that is not a real 64-hex txid (a forged
+    # record used to reach here as `txid: None`).
+    if not isinstance(result["txid"], str) or not HEX_64.fullmatch(
+        result["txid"]
+    ):
+        return stop11(
+            "anchor flow reported success without a usable txid; "
+            "stage 11 was not marked complete"
+        )
+    stage11.update(
+        {
+            "status": "complete",
+            "detail": result["detail"],
+            "network": result["network"],
+            "txid": result["txid"],
+            "head_hash": result["head_hash"],
+            "start_seq": result["start_seq"],
+            "end_seq": result["end_seq"],
+            "release_seq": result["release_seq"],
+            "explorer_url": result["explorer_url"],
+            "journal": str(journal),
+        }
+    )
+    _setup_progress_done(
+        11,
+        "First anchor",
+        f"anchored {result['txid']} ({result['network']})",
+    )
+    print("Anchor again later with `sealrun anchor` — same ceremony, same checks.")
     return 0
 
 
@@ -3350,7 +4187,13 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     if report["stage9"]["status"] != "complete":
         # Stage 9 did not complete: Stage 10 does not run.
         return 0
-    return _setup_stage10(report, stop)
+    stage10_result = _setup_stage10(report, stop)
+    if stage10_result != 0:
+        return stage10_result
+    if report["stage10"]["status"] != "complete":
+        # Stage 10 did not complete: Stage 11 does not run.
+        return 0
+    return _setup_stage11(report, stop)
 
 
 def _setup(
@@ -3434,6 +4277,18 @@ def _setup(
             "funded": False,
             "balance_sats": None,
         },
+        "stage11": {
+            "status": "not run",
+            "detail": "setup stopped before Stage 11",
+            "network": None,
+            "txid": None,
+            "head_hash": None,
+            "start_seq": None,
+            "end_seq": None,
+            "release_seq": None,
+            "explorer_url": None,
+            "journal": None,
+        },
         "journal": {"path": None, "status": "not created"},
     }
     try:
@@ -3476,6 +4331,10 @@ def _setup(
             if report["stage10"]["status"] == "in progress":
                 report["stage10"]["status"] = "stopped"
                 report["stage10"]["detail"] = detail
+        elif report["current_stage"] == "Stage 11 — first anchor":
+            if report["stage11"]["status"] == "in progress":
+                report["stage11"]["status"] = "stopped"
+                report["stage11"]["detail"] = detail
         elif report["current_stage"] == "Stage 5 — manual signing":
             report["signing"]["detail"] = (
                 f"failed ({detail}); the wizard did not sign"
@@ -4110,6 +4969,46 @@ def main(argv=None):
                    "chain data (default: Teratestnet)")
 
     p = sub.add_parser(
+        "anchor",
+        help="anchor the current journal head: prepare the unsigned tx, "
+             "approve it in the signing ceremony, broadcast, record the "
+             "txid (testnet only)",
+    )
+    p.add_argument("--journal", type=Path, default=None,
+                   help="journal to anchor (default: the wizard journal path)")
+    p.add_argument("--config", type=Path, default=None,
+                   help="signer config (default: keys/signer-config.json)")
+    p.add_argument("--anchor-record", type=Path, default=None,
+                   help="anchor-record store (default: state/anchors.json)")
+    p.add_argument("--manifest", action="append", type=Path, default=None,
+                   help="signed manifest envelope JSON to check acceptances against; "
+                   "repeatable; defaults to the Stage 8 signed manifest; "
+                   "required with --public-key when the journal contains acceptances")
+    p.add_argument("--public-key", type=Path, default=None,
+                   help="trusted manifest-signing public key (compressed hex); "
+                   "defaults to the Stage 8 real public key; required with "
+                   "--manifest when the journal contains acceptances")
+    p.add_argument("--network", choices=["testnet", "mainnet"], default="testnet",
+                   help="network to anchor on (default: testnet; mainnet is "
+                   "refused: mainnet signing is not enabled in this build)")
+    p.add_argument("--confirm-mainnet", action="store_true",
+                   help="required with a non-default --woc-base (the endpoint "
+                   "decides which chain an anchor lands on)")
+    p.add_argument("--woc-base", default=None,
+                   help="WhatsOnChain base URL for the funding-output fetch "
+                   "and broadcast (default: Teratestnet)")
+    p.add_argument("--funding-txid", default=None,
+                   help="txid of the funding UTXO to spend (default: the "
+                   "previous anchor's change output, or the faucet payout "
+                   "txid you paste when asked, for the first anchor)")
+    p.add_argument("--funding-vout", type=int, default=None,
+                   help="vout of the funding UTXO (default 0; requires "
+                   "--funding-txid)")
+    p.add_argument("--fee-sats", type=int, default=500,
+                   help="miner fee in satoshis (default 500; refused above "
+                   "the effective cap)")
+
+    p = sub.add_parser(
         "bootstrap",
         aliases=("checkpoint-bootstrap",),
         help="deployment-time: verify the anchor chain online and record "
@@ -4497,6 +5396,90 @@ def main(argv=None):
                     "--public-key to verify the binding. This check "
                     "confirmed the anchored range holds no acceptance."
                 )
+        elif args.command == "anchor":
+            # Repeat path for stage 11: same flow, same gates, driven
+            # by flags instead of the wizard report. Wizard defaults
+            # refuse with "run `sealrun setup` first" when they do not
+            # exist (decision D5); explicit flags override. A missing
+            # anchor-record store is fine — the first anchor creates
+            # it — and missing manifest defaults are fine unless the
+            # journal holds an acceptance (the flow fails closed then,
+            # naming the files).
+            journal = args.journal
+            journal_is_default = journal is None
+            if journal is None:
+                journal = _setup_journal_path_for_report()
+            if journal is None or not Path(journal).is_file():
+                if journal_is_default:
+                    print(
+                        "No wizard journal found — run `sealrun setup` "
+                        "first.",
+                        file=sys.stderr,
+                    )
+                else:
+                    print(f"Journal not found: {args.journal}", file=sys.stderr)
+                return 1
+            config = args.config or _STAGE9_SIGNER_CONFIG
+            if not Path(config).is_file():
+                if args.config is None:
+                    print(
+                        "No signer config found at "
+                        f"{_STAGE9_SIGNER_CONFIG} — run `sealrun setup` "
+                        "first.",
+                        file=sys.stderr,
+                    )
+                else:
+                    print(f"Signer config not found: {args.config}", file=sys.stderr)
+                return 1
+            manifest_paths = args.manifest
+            if manifest_paths is None:
+                manifest_paths = [_STAGE8_SIGNED_MANIFEST]
+            else:
+                for path in manifest_paths:
+                    if not Path(path).is_file():
+                        print(f"Manifest not found: {path}", file=sys.stderr)
+                        return 1
+            public_key = args.public_key
+            if public_key is None:
+                public_key = _STAGE8_PUBLIC_KEY
+            elif not Path(public_key).is_file():
+                print(f"Public key not found: {args.public_key}", file=sys.stderr)
+                return 1
+            # A vout on its own is meaningless — it names an output
+            # of a txid that was never given — so refuse it rather
+            # than silently ignoring it (the repeat path derives the
+            # vout from the previous anchor's change output, and the
+            # first-anchor path asks for it).
+            if args.funding_txid is None and args.funding_vout is not None:
+                print(
+                    "--funding-vout requires --funding-txid: a vout "
+                    "without its txid is ignored by nothing and used "
+                    "by nothing — supply the funding txid it belongs "
+                    "to, or omit --funding-vout.",
+                    file=sys.stderr,
+                )
+                return 1
+            # A non-default endpoint decides the chain, not the
+            # --network flag: reuse the publish path's guard (B2).
+            _require_mainnet_confirmation_for_endpoint(args)
+            result = _run_anchor_flow(
+                journal=journal,
+                signer_config=config,
+                anchor_record=args.anchor_record or _STAGE11_ANCHOR_RECORD,
+                manifest_paths=manifest_paths,
+                public_key_path=public_key,
+                network=args.network,
+                fee_sats=args.fee_sats,
+                funding_txid=args.funding_txid,
+                funding_vout=(
+                    args.funding_vout if args.funding_vout is not None else 0
+                ),
+                woc_base=args.woc_base or WOC_TTN_BASE,
+            )
+            if result["status"] == "stopped":
+                print(f"ERROR: {result['detail']}", file=sys.stderr)
+                return 1
+            return 0
         elif args.command == "anchor-chain-verify":
             anchors: list[dict] = []
             for path in args.anchor or []:

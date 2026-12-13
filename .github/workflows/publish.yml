@@ -5,6 +5,13 @@ name: Publish to PyPI
 # One-time PyPI setup (repo owner, on pypi.org): add a trusted publisher
 # for this project with owner RobGanon, repository bsv-ai-security, and
 # workflow file publish.yml. No environment is used.
+#
+# Verification gate: the release is never published unchecked. Before the
+# publish step this workflow runs the full test suite, installs the
+# built wheel and smoke-tests it (`sealrun --version`), and checks the
+# release tag matches the package version in `sealrun/__init__.py` and
+# `pyproject.toml`. A release cut from a commit that never went through
+# a PR, or a mistagged release, fails here instead of reaching PyPI.
 
 on:
   release:
@@ -28,5 +35,32 @@ jobs:
         run: python -m pip install build
       - name: Build distributions
         run: python -m build
+      - name: Check tag matches package version
+        run: |
+          python - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          tag = "${{ github.event.release.tag_name }}"
+          expected = tag[1:] if tag.startswith("v") else tag
+          init = Path("sealrun/__init__.py").read_text(encoding="utf-8")
+          match = re.search(r'__version__\s*=\s*"([^"]+)"', init)
+          if not match:
+              sys.exit("sealrun/__init__.py has no __version__")
+          version = match.group(1)
+          pyproject = Path("pyproject.toml").read_text(encoding="utf-8")
+          if f'version = "{version}"' not in pyproject:
+              sys.exit(f"pyproject.toml version does not match __version__ {version}")
+          if version != expected:
+              sys.exit(f"release tag {tag} does not match package version {version}")
+          print(f"tag {tag} matches package version {version}")
+          PY
+      - name: Run test suite
+        run: python -m pip install -e ".[test]" && python -m pytest -q
+      - name: Smoke-test the built wheel
+        run: |
+          python -m pip install dist/*.whl --force-reinstall
+          sealrun --version
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

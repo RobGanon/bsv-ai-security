@@ -64,6 +64,8 @@ from .publisher import (
     Publisher,
     PublisherConfig,
     PublisherError,
+)
+from .publishing import (
     load_fee_cap,
     require_mainnet_confirmation,
 )

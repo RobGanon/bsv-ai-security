@@ -602,3 +602,76 @@ def test_cli_publish_broadcast_fee_cap(tmp_path, capsys, monkeypatch):
         == 0
     )
     assert captured["fee_sats"] == 10000
+
+
+def _dust_cap_broadcaster(*, funding_btc, fee_sats, fee_cap_sats):
+    signer = WIFSigner.from_wif(_key1_mainnet_wif(), network="mainnet")
+    change_address = signer.address(network="mainnet")
+    prev_script = build_p2pkh_script_for_address(
+        change_address, network="mainnet"
+    )
+    posted = {}
+
+    def fake_request(method, url, body):
+        if method == "GET" and "/tx/hash/" in url:
+            return 200, json.dumps(
+                {"vout": [{"scriptPubKey": {"hex": prev_script.hex()}, "value": funding_btc}]}
+            ).encode()
+        if method == "POST" and url.endswith("/tx/raw"):
+            posted["hex"] = json.loads(body)["txhex"]
+            from sealrun.bsv import parse_tx
+            try:
+                return 200, json.dumps(parse_tx(bytes.fromhex(posted["hex"])).txid()).encode()
+            except Exception:
+                return 200, json.dumps('ff' * 32).encode()
+        raise AssertionError(f"unexpected request {method} {url}")
+
+    broadcaster = WoCBroadcaster(
+        base_url=WOC_MAINNET_BASE,
+        network="mainnet",
+        signer=signer,
+        fee_sats=fee_sats,
+        fee_cap_sats=fee_cap_sats,
+        funding=FundingUTXO(txid="cc" * 32, vout=0, value=0, script_hex=""),
+        request_fn=fake_request,
+    )
+    return broadcaster, posted
+
+
+def test_broadcaster_refuses_dust_absorbed_fee_over_cap():
+    # B3 follow-up: the cap is on the fee actually paid. Funding
+    # 10,001 sats with a 10,000-sat requested fee leaves 1 sat of
+    # change — below dust, absorbed into the fee — so the real fee is
+    # 10,001, over the 10,000 cap. Refused before anything is posted.
+    from sealrun.broadcast import BroadcastError
+    from sealrun.anchor import encode_anchor_payload
+
+    broadcaster, posted = _dust_cap_broadcaster(
+        funding_btc=0.00010001, fee_sats=10_000, fee_cap_sats=10_000
+    )
+    payload = encode_anchor_payload(
+        head_hash="ab" * 32, start_seq=1, end_seq=1, release_seq=0
+    )
+    with pytest.raises(BroadcastError, match="exceeds the fee cap"):
+        broadcaster.broadcast(payload.hex())
+    assert posted == {}
+
+
+def test_broadcaster_accepts_fee_at_cap_with_dust_change():
+    # Same cap, funding 10,546 sats: change is exactly 546 (dust
+    # threshold), so the change output exists and the real fee is
+    # exactly the 10,000 cap — broadcasts.
+    from sealrun.anchor import encode_anchor_payload
+    from sealrun.bsv import parse_tx
+
+    broadcaster, posted = _dust_cap_broadcaster(
+        funding_btc=0.00010546, fee_sats=10_000, fee_cap_sats=10_000
+    )
+    payload = encode_anchor_payload(
+        head_hash="ab" * 32, start_seq=1, end_seq=1, release_seq=0
+    )
+    txid = broadcaster.broadcast(payload.hex())
+    assert txid == parse_tx(bytes.fromhex(posted["hex"])).txid()
+    tx = parse_tx(bytes.fromhex(posted["hex"]))
+    assert len(tx.outputs) == 2
+    assert tx.outputs[1].value == 546

@@ -304,9 +304,12 @@ accepts a release-5 manifest that the pre-truncation checkpoint
 prefix, forking history silently; the fork is visible only to
 someone who compares against the old anchor chain, which the offline
 v2 launch never consults. The remedy is the same external
-high-water mark: re-run bootstrap / compare against the on-chain
-anchor chain before trusting a local checkpoint after any suspected
-rewrite.
+high-water mark: obtain the latest anchor set from an independent
+source (the on-chain anchor chain) and re-run bootstrap with that
+set before trusting a local checkpoint after any suspected rewrite.
+Re-running bootstrap with the anchors already on hand does not help:
+bootstrap authenticates only the anchors it receives and cannot
+detect a shorter set.
 
 The checkpoint is a minimum floor, not an adoption gate. A v2 launch
 refuses only when the minimum or the manifest sequence is *below* the
@@ -356,9 +359,9 @@ Stated plainly, because a launcher that overclaims is worse than none:
   that the child uses only those descriptors.
 - **The command and prompt are not part of the verified manifest.** The
   manifest binds the listed artifacts only. The command and its
-  arguments are fingerprinted in the v2 journal, never re-hashed or
-  refused: a run with a swapped prompt (inline argv, stdin, or a file
-  the child reads by its own path) against byte-identical verified
-  artifacts verifies, launches, and receipts exactly like the intended
-  run. Stdin is inherited and recorded nowhere. The launch receipt
-  says so plainly.
+  arguments are never re-hashed or refused: a run with a swapped prompt
+  against byte-identical verified artifacts verifies and launches
+  exactly like the intended run. A v2 journal fingerprints argv, so a
+  swapped inline argument is recorded there (never re-checked); prompt
+  text read from a file or stdin is not recorded anywhere. Stdin is
+  inherited. The launch receipt says so plainly.

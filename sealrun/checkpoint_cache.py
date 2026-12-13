@@ -48,9 +48,12 @@ journal to an earlier anchored prefix *and* the cache to that prefix's
 record, and both files stay internally valid — the launch accepts the
 older release the pre-truncation checkpoint would have refused, and
 new events fork history silently after the truncated prefix. The
-remedy is the external high-water mark (re-run bootstrap / compare
-against the on-chain anchor chain) before trusting a local checkpoint
-after any suspected rewrite. The checkpoint is a minimum floor, not
+remedy is the external high-water mark (obtain the latest anchor set
+from an independent source, such as the on-chain anchor chain, and
+re-run bootstrap with that set) before trusting a local checkpoint
+after any suspected rewrite. Bootstrap authenticates only the anchors
+it receives, so re-running it with the anchors already on hand cannot
+detect a shorter set. The checkpoint is a minimum floor, not
 an adoption gate: launch never requires the launched manifest to have
 been accepted.
 """

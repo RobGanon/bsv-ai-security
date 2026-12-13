@@ -257,7 +257,10 @@ def _spec_header(bits=0x207FFFFF, grind=True):
     advanced until the header meets its (easiest) target, so the stub
     passes proof-of-work the way a real header does. The hash is the
     recomputed double-SHA256 of the header bytes, as the BUMP verifier
-    now binds it (L-A3)."""
+    now binds it (L-A3). BlockHeader is frozen, so the hash is set via
+    dataclasses.replace, not assignment."""
+    from dataclasses import replace
+
     from sealrun.spv import header_hash, verify_pow
 
     nonce = 0
@@ -273,8 +276,7 @@ def _spec_header(bits=0x207FFFFF, grind=True):
             hash="00" * 32,
         )
         if not grind or verify_pow(header.to_bytes(), bits):
-            header.hash = header_hash(header.to_bytes())
-            return header
+            return replace(header, hash=header_hash(header.to_bytes()))
         nonce += 1
         if nonce > 100000:
             raise AssertionError("could not grind a passing stub header")
@@ -306,8 +308,10 @@ def test_bump_verifier_accepts_spec_proof():
 def test_bump_verifier_rejects_header_hash_mismatch():
     # L-A3: a header whose fields were edited after the hash was
     # copied from the real block must not pass the BUMP path.
-    header = _spec_header()
-    header.hash = "00" * 32
+    # BlockHeader is frozen: replace the hash instead of assigning it.
+    from dataclasses import replace
+
+    header = replace(_spec_header(), hash="00" * 32)
     verdict = BUMPVerifier(_StubFetcher(header=header)).verify_bump_for_tx(
         SPEC_TXIDS[0], parse_bump_json(SPEC_JSON)
     )

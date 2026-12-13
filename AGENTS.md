@@ -9,7 +9,8 @@ Research preview, not beta, not 1.0. The v2 launch flow hasn't had an independen
 ## Install
 
 ```bash
-pip install sealrun  # 0.6.0 on PyPI
+pip install sealrun  # latest release 0.6.0 on PyPI; main may be ahead,
+                     # so for current behavior install from source below
 ```
 
 Or from source:

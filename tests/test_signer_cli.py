@@ -1533,7 +1533,7 @@ def test_a28_truncated_log_is_detected(env):
 # --- B4/B5: expectation chained to the last signed anchor -----------------
 
 
-def _sign_once(env):
+def _sign_once_with_change(env):
     """Run one happy-path signing; return (signed_txid, change_value)."""
     tx = _unsigned_tx(env)
     input_fn, getpass_fn = _auth_fns(env)
@@ -1551,7 +1551,7 @@ def _sign_once(env):
 def test_signed_audit_entry_records_change_value_and_fee(env):
     # B4: the signed entry carries the change output + fee, so the
     # next expectation can be chained against real values.
-    signed_txid, change = _sign_once(env)
+    signed_txid, change = _sign_once_with_change(env)
     assert change == UTXO_VALUE - FEE
     signed_entries = [
         e for e in _log_entries(env) if e["decision"] == "signed"
@@ -1564,7 +1564,7 @@ def test_signed_audit_entry_records_change_value_and_fee(env):
 
 def test_set_expectation_chains_to_last_signed_anchor(env):
     # B5: the next prev_txid must equal the last signed anchor's txid.
-    signed_txid, change = _sign_once(env)
+    signed_txid, change = _sign_once_with_change(env)
     with pytest.raises(SignerError, match="last signed anchor"):
         set_expectation(env["config_path"], prev_txid="22" * 32,
                         utxo_txid=signed_txid, utxo_vout=1,
@@ -1580,7 +1580,7 @@ def test_set_expectation_rejects_deflated_utxo_value(env):
     # B4: the funding UTXO is the previous anchor's change output, so
     # its recorded value must equal the recorded change value — a
     # deflated value that would understate the real fee is refused.
-    signed_txid, change = _sign_once(env)
+    signed_txid, change = _sign_once_with_change(env)
     with pytest.raises(SignerError, match="change output"):
         set_expectation(env["config_path"], prev_txid=signed_txid,
                         utxo_txid=signed_txid, utxo_vout=1,
@@ -1696,3 +1696,26 @@ def test_set_expectation_no_chain_reset_on_fresh_signer(env):
                     utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000)
     entries = _log_entries(env)
     assert [e["decision"] for e in entries] == ["expectation_changed"]
+
+
+def test_init_signer_relative_config_resolves_log_next_to_config(tmp_path, monkeypatch):
+    # Review follow-up: init_signer stored log_file as
+    # config_path.parent / name, which double-prefixes when the config
+    # was created with a relative path ("state" + "state/..." =
+    # "state/state/...") and every log append fails to open it. The
+    # stored value is now the bare filename, resolved against the
+    # config's directory — so init + expect work from a relative path.
+    monkeypatch.chdir(tmp_path)
+    config_path = Path("state/signer.json")
+    key_path = Path("state/anchor-key.txt")
+    config_path.parent.mkdir()
+    init_signer(config_path, key_path,
+                input_fn=lambda p: "operator",
+                getpass_fn=lambda p: "correct horse battery staple",
+                output_fn=lambda s: None)
+    assert load_config(config_path)["log_file"] == "signer-audit.jsonl"
+    set_expectation(config_path, prev_txid="44" * 32,
+                    utxo_txid="44" * 32, utxo_vout=1, utxo_value=98_000)
+    assert (tmp_path / "state" / "signer-audit.jsonl").exists()
+    assert not (tmp_path / "state" / "state").exists()
+    assert load_config(config_path)["expected_prev_txid"] == "44" * 32

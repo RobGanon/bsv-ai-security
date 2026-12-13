@@ -1832,7 +1832,13 @@ def init_signer(config_path: str | Path, key_path: str | Path, *,
         "username": username,
         "anchor_address": key.address("testnet"),
         "key_file": str(key_path),
-        "log_file": str(config_path.parent / "signer-audit.jsonl"),
+        # Bare filename, resolved against the config's directory by
+        # _resolve: storing config_path.parent / name here would
+        # double-prefix when the config was created with a relative
+        # path (config dir "state" + stored "state/signer-audit.jsonl"
+        # = "state/state/signer-audit.jsonl"), and every log append
+        # would fail to open it.
+        "log_file": "signer-audit.jsonl",
         "fee_cap_sats": DEFAULT_FEE_CAP_SATS,
         "expected_prev_txid": None,
         "expected_utxo": None,
@@ -2024,7 +2030,16 @@ def set_expectation(config_path: str | Path, *, prev_txid: str, utxo_txid: str,
     new_expectation = {
         "prev_txid": prev_txid,
         "utxo": {"txid": utxo_txid, "vout": utxo_vout, "value": utxo_value},
-        "payload_hex": new_payload_hex,
+        # The effective payload: the supplied replacement, or the
+        # retained existing one when --expected-payload is omitted.
+        # Recording None here while the config keeps the old payload
+        # would leave an audit record that does not describe the
+        # resulting expectation.
+        "payload_hex": (
+            new_payload_hex
+            if new_payload_hex is not None
+            else config.get("expected_payload_hex")
+        ),
     }
     _append_log(config, config_dir, {
         "decision": "expectation_changed",

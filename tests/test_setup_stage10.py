@@ -339,6 +339,13 @@ def test_stage10_resume_funded_rechecks_balance(tmp_path, monkeypatch, capsys):
     )
     assert result == 0
     address = _anchor_address(tmp_path)
+    marker = tmp_path / "keys" / "stage10-funding.json"
+    # Each sub-case below resumes from a FUNDED record. The
+    # funds-moved run rewrites the marker to funded=False on its way
+    # out, so restore the funded record before each resume run —
+    # otherwise the later cases would enter the ordinary funding wait
+    # instead of the funded-record re-check they mean to exercise.
+    funded_marker = marker.read_bytes()
 
     # Still funded: one re-check, completes.
     result, seen, calls = _run_stage10_setup(
@@ -360,6 +367,7 @@ def test_stage10_resume_funded_rechecks_balance(tmp_path, monkeypatch, capsys):
     assert "What happens next" in output
 
     # Funds moved since: back to the funding wait, then stop.
+    marker.write_bytes(funded_marker)
     result, seen, calls = _run_stage10_setup(
         tmp_path,
         monkeypatch,
@@ -369,12 +377,15 @@ def test_stage10_resume_funded_rechecks_balance(tmp_path, monkeypatch, capsys):
     )
     assert result == 1
     assert seen["network"] == []
-    assert calls == [(address, "testnet")]
+    # Two lookups: the funded-record re-check, then the funding
+    # wait's own check before it asks check-again/stop.
+    assert calls == [(address, "testnet"), (address, "testnet")]
     output = capsys.readouterr()
     assert "below the 500-sat minimum" in output.out
     assert "Stage 10: STOPPED" in output.out
 
     # Balance uncheckable: stop, do not trust the record.
+    marker.write_bytes(funded_marker)
     result, seen, calls = _run_stage10_setup(
         tmp_path,
         monkeypatch,

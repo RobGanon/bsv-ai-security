@@ -1338,8 +1338,9 @@ _RECEIPT_FOOTER = (
     "This receipt shows the launch was verified and ran. It does not prove "
     "the run was anchored, or that the artifacts are safe -- only that "
     "these bytes matched this signed manifest. The command and prompt are "
-    "not part of the verified manifest: they are fingerprinted in the "
-    "journal, never re-checked, and stdin is inherited and recorded nowhere."
+    "not part of the verified manifest and are never re-checked. A v2 "
+    "journal fingerprints argv. It does not record prompt text read from a "
+    "file or stdin, and stdin is inherited."
 )
 
 

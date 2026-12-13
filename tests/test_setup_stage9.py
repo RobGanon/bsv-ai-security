@@ -193,11 +193,15 @@ def test_stage9_creates_testnet_config_and_proves_enrollment(
     assert config["username"] == _USERNAME
     assert config["fee_cap_sats"] == 2000
     # The wizard passes absolute paths to init_signer, so the stored
-    # key/log paths resolve from any directory (a relative "keys/..."
+    # key path resolves from any directory (a relative "keys/..."
     # key_file would resolve against the config's own directory as
-    # "keys/keys/..." at signing time).
+    # "keys/keys/..." at signing time). The stored log path is the bare
+    # filename, resolved against the config's own directory by
+    # _resolve — storing the parent-prefixed path double-prefixed on
+    # relative-path configs.
     assert Path(config["key_file"]) == key_path.resolve()
-    assert Path(config["log_file"]) == (
+    assert config["log_file"] == "signer-audit.jsonl"
+    assert (config_path.parent / config["log_file"]).resolve() == (
         tmp_path / "keys" / "signer-audit.jsonl"
     ).resolve()
     assert config["expected_prev_txid"] is None

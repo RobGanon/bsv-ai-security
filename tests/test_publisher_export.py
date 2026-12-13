@@ -622,7 +622,7 @@ def test_export_payload_summary_matches_decoded_record(tmp_path):
     assert result["payload"] == decoded
 
 
-def test_cli_export_explicit_woc_base_needs_confirm(tmp_path, monkeypatch):
+def test_cli_export_explicit_woc_base_needs_confirm(tmp_path, monkeypatch, capsys):
     # B2: the offline-signing modes refuse mainnet, but a mainnet
     # --woc-base under --network testnet would still broadcast real
     # funds — so a non-built-in base needs --confirm-mainnet here too.
@@ -640,10 +640,13 @@ def test_cli_export_explicit_woc_base_needs_confirm(tmp_path, monkeypatch):
         "--woc-base", "https://woc.example",
     ])
     assert rc == 1
+    # The refusal must be the endpoint-confirmation guard, not some
+    # later failure (a missing file would also return 1).
+    assert "--confirm-mainnet" in capsys.readouterr().err
 
 
 def test_cli_broadcast_signed_explicit_woc_base_needs_confirm(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, capsys
 ):
     from sealrun import cli as cli_mod
 
@@ -659,6 +662,9 @@ def test_cli_broadcast_signed_explicit_woc_base_needs_confirm(
         "--woc-base", "https://woc.example",
     ])
     assert rc == 1
+    # Same guard, same error: the missing signed.hex must not be the
+    # reason for the refusal.
+    assert "--confirm-mainnet" in capsys.readouterr().err
 
 
 def test_cli_broadcast_signed_fee_cap(tmp_path, monkeypatch, capsys):

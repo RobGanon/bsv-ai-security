@@ -406,7 +406,7 @@ def _setup_manual_signing(
 ) -> int:
     try:
         manifest_text = manifest_path.read_text(encoding="utf-8")
-        _read_json(manifest_path)
+        unsigned_manifest = _read_json(manifest_path)
     except (OSError, VerificationError) as exc:
         print(f"ERROR: cannot review unsigned manifest: {exc}", file=sys.stderr)
         return 1
@@ -417,6 +417,7 @@ def _setup_manual_signing(
     print("Stage 5 will not run the signing command or access the private key.")
 
     existing_hash = None
+    already_signed = False
     if os.path.lexists(signed_manifest_path):
         try:
             existing_hash = hashlib.sha256(
@@ -428,6 +429,22 @@ def _setup_manual_signing(
                 file=sys.stderr,
             )
             return 1
+        try:
+            existing_envelope = _read_json(signed_manifest_path)
+        except (OSError, VerificationError):
+            existing_envelope = None
+        # A re-sign of an unchanged manifest is byte-identical
+        # (signing is deterministic), so an unchanged hash alone
+        # cannot tell "re-signed" from "never ran". What matters
+        # is whether the existing signature already covers exactly
+        # this manifest: if it does, identical bytes are a valid
+        # reuse and the mandatory verification after this stage
+        # still checks the signature itself. If it signs something
+        # else, unchanged bytes mean the user did not re-sign.
+        already_signed = (
+            isinstance(existing_envelope, dict)
+            and existing_envelope.get("payload") == unsigned_manifest
+        )
         print(f"Existing signed manifest found: {signed_manifest_path}")
         if not _confirm_setup(
             "Allow the manual manifest-sign command to overwrite it? [y/N]: "
@@ -485,11 +502,23 @@ def _setup_manual_signing(
     if existing_hash is not None and (
         hashlib.sha256(signed_manifest).hexdigest() == existing_hash
     ):
-        print(
-            f"ERROR: signed manifest was not refreshed: {signed_manifest_path}",
-            file=sys.stderr,
-        )
-        return 1
+        if already_signed:
+            # Deterministic re-signing of an unchanged manifest
+            # produces identical bytes: the existing signature already
+            # covers exactly this manifest, so there is nothing to
+            # refresh. The mandatory verification after this stage
+            # still checks the signature and artifact hashes.
+            print(
+                "Signed manifest unchanged: it already covers this "
+                "manifest, so re-signing produces identical bytes. "
+                "Continuing to verification."
+            )
+        else:
+            print(
+                f"ERROR: signed manifest was not refreshed: {signed_manifest_path}",
+                file=sys.stderr,
+            )
+            return 1
     if not signed_manifest.strip():
         print(
             f"ERROR: signed manifest is empty: {signed_manifest_path}",
@@ -2351,17 +2380,20 @@ def _setup_stage9(report: dict, stop) -> int:
             "signing ceremony, plus an authenticator-app enrollment."
         )
         try:
-            # Quiet the bare TOTP secret print: the otpauth:// payload
-            # below is the single display of the secret. init_signer
-            # prints it bare on its own path; the wizard shows the
-            # app-ready URI once instead.
-            def _stage9_output(line: str) -> None:
-                if "TOTP secret" in line:
-                    return
-                print(line)
-
+            # init_signer's output includes the bare TOTP secret print;
+            # the wizard must never forward it to the terminal. Do not
+            # filter it by substring: a denylist the next secret-carrying
+            # line could evade, and printing filtered output still hands
+            # a secret-carrying value to print(). Discard every line
+            # here instead and print only what the wizard needs, from
+            # the returned config, below. The otpauth:// payload further
+            # down is the single display of the secret.
             config = init_signer(
-                config_abs, key_abs, output_fn=_stage9_output
+                config_abs, key_abs, output_fn=lambda line: None
+            )
+            print(
+                "Next: `sealrun signer expect` to set the expected UTXO "
+                "and payload."
             )
         except (SignerError, EOFError, OSError) as exc:
             print(
@@ -5209,6 +5241,7 @@ def main(argv=None):
                     network=args.network,
                     signer=WIFSigner.from_wif(anchor_wif, network=args.network),
                     fee_sats=args.fee_sats,
+                    fee_cap_sats=fee_cap,
                     funding=FundingUTXO(
                         txid=args.funding_txid,
                         vout=args.funding_vout,

@@ -1736,6 +1736,35 @@ def test_setup_stage5_rejects_unrefreshed_existing_signed_manifest(
     assert "NOT VERIFIED." not in output.out
 
 
+def test_setup_stage5_touch_alone_is_not_a_refresh(
+    tmp_path, monkeypatch, capsys
+):
+    # L-W8: the refresh check compares content hashes, not
+    # (mtime, size). Rewriting the signed manifest with identical
+    # bytes — a touch in substance, new mtime — must still be
+    # rejected: under the old mtime check it would have passed as
+    # "refreshed" without any new signature.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    signed_path = tmp_path / "state" / "manifest.signed.json"
+    signed_path.parent.mkdir()
+    existing = b'{"existing": "signed manifest"}\n'
+    signed_path.write_bytes(existing)
+
+    result, _, _ = _run_setup_with_responses(
+        tmp_path,
+        monkeypatch,
+        ["1", str(artifact), "yes", "demo-release", "1", "yes"],
+        signed_manifest_bytes=lambda: existing,
+    )
+
+    output = capsys.readouterr()
+    assert result == 1
+    assert signed_path.read_bytes() == existing
+    assert "signed manifest was not refreshed" in output.err
+    assert "Signed manifest received:" not in output.out
+
+
 _PROGRESS_CHECKLIST_LINES = (
     "[ ] 1. Environment — Python, pip, SealRun installed",
     "[ ] 2. Keys — demo keypair",

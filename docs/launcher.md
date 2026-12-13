@@ -340,6 +340,13 @@ Stated plainly, because a launcher that overclaims is worse than none:
   a swap of a *directory* component between the manifest's per-component
   walk and the open is not closed here. Closing it fully needs opening
   each component with `O_NOFOLLOW`.
+- **The checkpoint-cache path's parent directories are not verified.**
+  The cache file itself is opened with `O_NOFOLLOW`, but a symlinked
+  ancestor directory could redirect where the cache lives. The
+  privileged paths the cache feeds are guarded by the isolation
+  predicate (see "Privileged paths" above), which limits what a
+  redirected cache can do, but the parent check itself is not built.
+  Tracked as an open item in STATUS.md.
 - **With `--no-seal`, in-place mutation wins.** Descriptors pin the
   inode, not the bytes; sealing (the default) is the fix. An unsealed
   launch prints a warning to stderr at launch time.

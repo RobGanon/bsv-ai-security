@@ -28,8 +28,6 @@ pip install -e .
 
 Start the wizard as the privileged launcher:
 
-Start the wizard as the privileged launcher:
-
 ```bash
 sudo sealrun setup
 ```

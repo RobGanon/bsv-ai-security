@@ -355,6 +355,9 @@ def test_stage10_resume_funded_rechecks_balance(tmp_path, monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "Anchor funding re-checked" in output
     assert "Stage 10: COMPLETE" in output
+    # The resumed completion also names the manual next step (B8):
+    # a resumed run is a complete run, not a silent one.
+    assert "What happens next" in output
 
     # Funds moved since: back to the funding wait, then stop.
     result, seen, calls = _run_stage10_setup(
@@ -382,6 +385,54 @@ def test_stage10_resume_funded_rechecks_balance(tmp_path, monkeypatch, capsys):
     assert calls == [(address, "testnet")]
     output = capsys.readouterr()
     assert "could not be re-checked" in output.err
+    # B10 on the resume path too: the dead lookup still points at
+    # the explorer so the user can confirm funding out-of-band.
+    assert "test.whatsonchain.com/address/" in output.out
+    assert "Stage 10: STOPPED" in output.out
+
+
+def test_stage10_resume_refuses_legacy_mainnet_record(
+    tmp_path, monkeypatch, capsys
+):
+    # B6 edge: a funding record written by the pre-PR build, which
+    # collected mainnet funding, must not resume as mainnet now that
+    # mainnet signing is not enabled — the stage stops instead of
+    # completing a mainnet-funded run for a signing path that does
+    # not exist.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    result, _, _ = _run_stage10_setup(
+        tmp_path, monkeypatch, _full_responses(artifact)
+    )
+    assert result == 0
+    address = _anchor_address(tmp_path)
+    marker = tmp_path / "keys" / "stage10-funding.json"
+    marker.write_text(
+        json.dumps(
+            {
+                "network": "mainnet",
+                "anchor_address": address,
+                "funding_address": cli._stage10_funding_address(
+                    address, "mainnet"
+                ),
+                "funded": True,
+                "balance_sats": 100_000,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _resume_responses(artifact),
+        balance_fn=lambda address, network: 100_000,
+    )
+
+    assert result == 1
+    assert calls == []
+    output = capsys.readouterr()
+    assert "mainnet signing is not enabled" in output.err
     assert "Stage 10: STOPPED" in output.out
 
 

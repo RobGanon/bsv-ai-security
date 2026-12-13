@@ -36,6 +36,13 @@ from .broadcast import (
     WoCBroadcaster,
     WOC_MAINNET_BASE,
     WOC_TTN_BASE,
+    _urllib_request,
+    validate_woc_network_base,
+)
+from .bsv import (
+    base58check_decode,
+    base58check_encode,
+    validate_network,
 )
 from .beef import (
     BEEF_MAGIC,
@@ -325,6 +332,25 @@ _STAGE9_SIGNER_KEY = Path("keys/anchor-private.wif")
 # path. A missing or mismatched record only ever means the proof runs
 # again; it can never skip the proof for a different config or address.
 _STAGE9_ENROLLMENT_MARKER = Path("keys/signer-enrollment.json")
+
+# Stage 10 (guided anchoring flow): network choice and funding. The
+# funding record is wizard-owned and holds no secrets (network, anchor
+# and funding addresses, funded flag, last seen balance), so it can
+# live next to Stage 9's enrollment marker. A missing or mismatched
+# record only ever means the choice/funding check runs again.
+_STAGE10_FUNDING_MARKER = Path("keys/stage10-funding.json")
+# TTN faucet: verified live 2026-12-13 — 100,000 sats per claim,
+# spendable on receipt, no confirmations to wait for.
+_STAGE10_TTN_FAUCET_URL = "https://faucet-ttn.bsvblockchain.tech"
+_STAGE10_TTN_FAUCET_CLAIM_SATS = 100_000
+# Suggested mainnet funding: enough for ~20 anchors at ~500 sats each.
+# Decided by Rob, Dec 12, 2026 (open question 3, answered): 10,000 sats.
+# A single named constant so the amount stays one edit if it changes.
+_STAGE10_SUGGESTED_MAINNET_FUNDING_SATS = 10_000
+# Funded means the anchor address visibly holds at least one anchor's
+# worth (~500 sats). The suggested mainnet amount above is a
+# suggestion, not the gate: a smaller real funding still anchors.
+_STAGE10_MIN_BALANCE_SATS = 500
 
 
 def _stage8_key_id(public_key: bytes) -> str:
@@ -1460,6 +1486,25 @@ def _setup_self_check_report(report: dict) -> None:
         else:
             print(f"Stage 9: {status} — {detail}; signer config NOT CREATED")
 
+    stage10 = report.get("stage10")
+    if stage10 is not None and stage10.get("status") not in (None, "not run"):
+        status = str(stage10["status"]).upper()
+        detail = stage10.get("detail") or ""
+        funded = "yes" if stage10.get("funded") else "no"
+        balance = stage10.get("balance_sats")
+        balance_text = (
+            f"{balance:,} sats" if isinstance(balance, int) else "unknown"
+        )
+        if stage10.get("funding_address") is not None:
+            print(
+                f"Stage 10: {status} — {detail}; network "
+                f"{stage10.get('network')}; anchor address "
+                f"{stage10['funding_address']}; funded: {funded}; "
+                f"balance: {balance_text}"
+            )
+        else:
+            print(f"Stage 10: {status} — {detail}; funding NOT CHECKED")
+
     print("Anchoring: NOT PERFORMED — it is not built yet")
     journal = report["journal"]
     path = journal["path"] if journal["path"] is not None else "not created"
@@ -2017,6 +2062,131 @@ def _stage9_enrollment_proven(
     )
 
 
+def _stage10_funding_address(anchor_address: str, network: str) -> str:
+    """Funding address for ``network`` for the Stage 9 anchor key.
+
+    Stage 9 records the testnet address only — no mainnet signer
+    config exists in this build, so there is no mainnet address on
+    file. The mainnet address for the same key is the same 20-byte
+    hash with the mainnet version byte: a pure re-encoding of the
+    public address, never key material. The wizard still never reads
+    the anchor key file; it only re-encodes the address it already
+    displays. A non-testnet address is refused rather than guessed
+    at, so a corrupted Stage 9 record stops the stage fail-closed.
+    """
+    network = validate_network(network)
+    if network == "testnet":
+        return anchor_address
+    version, payload = base58check_decode(anchor_address)
+    if version != 0x6F or len(payload) != 20:
+        raise ValueError(
+            "anchor address is not a testnet P2PKH address; cannot "
+            "derive its mainnet form"
+        )
+    return base58check_encode(0x00, payload)
+
+
+def _stage10_address_balance(
+    address: str, network: str, *, request_fn=None
+) -> int | None:
+    """Confirmed + unconfirmed balance in sats, or None if unknown.
+
+    Queries the WoC confirmed/unconfirmed balance endpoints for the
+    selected network, reusing broadcast's request helper — whose
+    ``sealrun/1.0`` User-Agent WoC-TTN requires — and the
+    network-matched WoC base, so a testnet address is never checked
+    against mainnet or vice versa. Unconfirmed counts: faucet funds
+    arrive spendable on receipt, so "funds visible" is confirmed +
+    unconfirmed, not confirmed alone. Any failure — unreachable
+    endpoint, non-200, malformed body, negative value — is None,
+    never zero: an unknown balance must not be mistaken for an empty
+    one. (WoC-TTN's address index has been observed failing: its
+    confirmed/balance endpoint returned HTTP 500 for an address with
+    no history on 2026-12-13, in line with the known-broken /unspent
+    endpoints noted in broadcast.py. A lookup failure therefore stops
+    the stage resumable; it never invents a balance.)
+    """
+    network = validate_network(network)
+    base = validate_woc_network_base(
+        WOC_TTN_BASE if network == "testnet" else WOC_MAINNET_BASE,
+        network,
+    )
+    request = request_fn or _urllib_request
+    total = 0
+    for kind in ("confirmed", "unconfirmed"):
+        url = f"{base}/address/{address}/{kind}/balance"
+        try:
+            status, body = request("GET", url, None)
+        except Exception:  # noqa: BLE001 - a failed lookup is "unknown"
+            return None
+        if status != 200:
+            return None
+        try:
+            value = json.loads(body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        # WoC answers these endpoints with a bare JSON number; accept
+        # a {"confirmed": n} / {"unconfirmed": n} object too rather
+        # than failing on the response shape.
+        if isinstance(value, dict):
+            value = value.get(kind)
+        if (
+            not isinstance(value, int)
+            or isinstance(value, bool)
+            or value < 0
+        ):
+            return None
+        total += value
+    return total
+
+
+def _stage10_funding_record(marker_path: Path, anchor_address: str) -> dict | None:
+    """Earlier Stage 10 funding record for this anchor address, if any.
+
+    Fail-closed in the safe direction: a missing, unreadable,
+    mismatched, or malformed record means the choice/funding check
+    runs again — it never means funding is assumed for a different
+    address or network.
+    """
+    try:
+        record = json.loads(marker_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    if record.get("anchor_address") != anchor_address:
+        return None
+    if record.get("network") not in ("testnet", "mainnet"):
+        return None
+    if not isinstance(record.get("funded"), bool):
+        return None
+    if not isinstance(record.get("funding_address"), str):
+        return None
+    return record
+
+
+def _stage10_write_funding_record(
+    marker_path: Path,
+    *,
+    network: str,
+    anchor_address: str,
+    funding_address: str,
+    funded: bool,
+    balance_sats: int | None,
+) -> None:
+    """Write the wizard-owned Stage 10 funding record (no secrets)."""
+    _write_json(
+        marker_path,
+        {
+            "network": network,
+            "anchor_address": anchor_address,
+            "funding_address": funding_address,
+            "funded": funded,
+            "balance_sats": balance_sats,
+        },
+    )
+
+
 def _setup_stage9(report: dict, stop) -> int:
     """Stage 9 — anchor identity: signer config + TOTP enrollment proof.
 
@@ -2196,21 +2366,20 @@ def _setup_stage9(report: dict, stop) -> int:
         if stage9["config_status"] == "newly created":
             print(
                 "Add the TOTP secret to your authenticator app. The signer "
-                "setup above showed the secret once; the payload below "
+                "setup above showed the secret, and the payload below "
                 "carries the same secret for your app:"
             )
         else:
             print(
                 "TOTP enrollment was not proven yet for this signer config. "
-                "Add it to your authenticator app with this payload (the "
-                "secret is shown here once; SealRun cannot show it again):"
+                "Add it to your authenticator app with this payload:"
             )
         # The otpauth URI carries the TOTP secret by design: the user
-        # must see it once to enroll the authenticator app — the same
-        # one-time display `signer init` performs. It is terminal output
-        # only, never written to the report, journal, or a log.
-        # codeql[py/clear-text-logging-sensitive-data]
-        print(_stage9_otpauth_uri(username, secret, digits=digits))  # lgtm[py/clear-text-logging-sensitive-data]
+        # must see it to enroll the authenticator app — `signer init`
+        # shows the bare secret, and this payload is the same secret in
+        # app-ready form. It is terminal output only, never written to
+        # the report, journal, or a log.
+        print(_stage9_otpauth_uri(username, secret, digits=digits))
         print(
             "Enter one code from your authenticator app to prove the "
             "enrollment. The code is checked, never stored, and the same "
@@ -2275,6 +2444,265 @@ def _setup_stage9(report: dict, stop) -> int:
         "signer config "
         + stage9["config_status"]
         + ", TOTP enrollment proven"
+    )
+    return 0
+
+
+def _setup_stage10(report: dict, stop) -> int:
+    """Stage 10 — network choice and funding (guided anchoring flow).
+
+    Runs after Stage 9 completes. Asks which network the anchor
+    lives on — testnet (default, pre-selected) or mainnet, which only
+    proceeds past an explicit confirmation screen (type MAINNET), so
+    real-BSV anchoring is never accidental. The funding address is
+    the Stage 9 anchor address on testnet, or the same key's mainnet
+    re-encoding of it (see ``_stage10_funding_address``); the wizard
+    never reads the anchor key. The user funds that address — testnet
+    via the TTN faucet link, mainnet from their own wallet — and the
+    wizard checks the balance (confirmed + unconfirmed; faucet funds
+    are spendable on receipt) and waits in a check-again/stop loop
+    until at least one anchor's worth is visible. No funds, no
+    proceed; an uncheckable balance is unknown, never zero. Every
+    stop is fail-closed and resumable by re-running setup: the choice
+    and funded state are recorded in ``keys/stage10-funding.json``,
+    so a funded address is not re-asked and an unfunded one resumes
+    at the funding wait for the recorded network. Mainnet
+    confirmation is required again at signing time via the existing
+    guards (``SEALRUN_BSV_MAINNET_CONFIRM`` + ``--confirm-mainnet``)
+    — this stage only adds the confirmation screen, and never signs
+    anything itself.
+    """
+    report["current_stage"] = "Stage 10 — network choice and funding"
+    stage10 = report["stage10"]
+    stage10["status"] = "in progress"
+
+    def stop10(detail: str, code: int = 1) -> int:
+        stage10["status"] = "stopped"
+        stage10["detail"] = detail
+        return stop("Stage 10 — network choice and funding", detail, code)
+
+    _setup_progress_start(10, "Network choice and funding")
+    print("\nStage 10 — Network choice and funding")
+
+    anchor_address = report["stage9"].get("anchor_address")
+    if not anchor_address:
+        return stop10(
+            "Stage 9 anchor address is missing; cannot fund an unknown address"
+        )
+    stage10["anchor_address"] = anchor_address
+
+    marker_path = _STAGE10_FUNDING_MARKER
+    record = _stage10_funding_record(marker_path, anchor_address)
+    if record is not None and record["funded"] is True:
+        # Funded on an earlier run: nothing to ask, nothing to check.
+        # Stage 11 re-derives the funding UTXO from the chain when it
+        # builds the anchor tx, so this is a resume shortcut, not the
+        # last word on whether the funds are still there.
+        stage10.update(
+            {
+                "network": record["network"],
+                "funding_address": record["funding_address"],
+                "funded": True,
+                "balance_sats": record.get("balance_sats"),
+            }
+        )
+        balance = stage10["balance_sats"]
+        balance_text = (
+            f"{balance:,} sats" if isinstance(balance, int) else "unknown balance"
+        )
+        print(
+            "Anchor funding was already confirmed on an earlier run: "
+            f"{record['network']}, {record['funding_address']}, "
+            f"{balance_text}."
+        )
+        _setup_progress_done(
+            10,
+            "Network choice and funding",
+            f"{record['network']} anchor address already funded",
+        )
+        stage10["status"] = "complete"
+        stage10["detail"] = (
+            f"{record['network']} funding confirmed on an earlier run"
+        )
+        return 0
+
+    if record is not None and record["funded"] is False:
+        # Resuming an unfunded run: the network choice (and, for
+        # mainnet, the confirmation screen) already happened, so go
+        # straight to the funding wait for the recorded network.
+        network = record["network"]
+        funding_address = record["funding_address"]
+        print(
+            f"Resuming Stage 10: {network} funding for "
+            f"{funding_address} was not confirmed yet. To choose a "
+            "different network, remove "
+            f"{marker_path} and re-run setup."
+        )
+    else:
+        print(
+            "Which network should the anchor live on? Testnet is the "
+            "default: free test coins, nothing real at stake."
+        )
+        print("[1] Testnet (default)")
+        print("[2] Mainnet (real BSV — needs an explicit confirmation)")
+        while True:
+            try:
+                choice = input(
+                    "Choose a network [1/2, Enter=testnet]: "
+                ).strip().lower()
+            except EOFError:
+                return stop10("no network was chosen")
+            if choice in {"", "1", "testnet", "test"}:
+                network = "testnet"
+                break
+            if choice in {"2", "mainnet", "main"}:
+                network = "mainnet"
+                break
+            print("Choose 1 or 2 (Enter for testnet).")
+        try:
+            funding_address = _stage10_funding_address(anchor_address, network)
+        except ValueError as exc:
+            return stop10(
+                f"anchor address cannot be used on {network}: {exc}"
+            )
+
+        if network == "mainnet":
+            # Explicit confirmation screen: real BSV, never accidental.
+            print("\nMainnet confirmation — this spends real BSV.")
+            print(f"Anchor address (mainnet): {funding_address}")
+            print(
+                "Suggested funding: "
+                f"{_STAGE10_SUGGESTED_MAINNET_FUNDING_SATS:,} sats — "
+                "enough for about 20 anchors at ~500 sats each, plus a "
+                "fee buffer. The amount is a suggestion, not a "
+                "requirement: the wizard continues once at least one "
+                f"anchor's worth ({_STAGE10_MIN_BALANCE_SATS} sats) is "
+                "visible."
+            )
+            print(
+                "Send the funds from your own wallet to that address. "
+                "Mainnet anchoring will ask for confirmation again at "
+                "signing time."
+            )
+            try:
+                confirm = input(
+                    "Type MAINNET to confirm real-BSV anchoring, or "
+                    "anything else to stop: "
+                ).strip()
+            except EOFError:
+                return stop10("mainnet was not confirmed")
+            if confirm.lower() != "mainnet":
+                return stop10("mainnet confirmation was declined")
+
+    stage10.update(
+        {
+            "network": network,
+            "funding_address": funding_address,
+            "funded": False,
+            "balance_sats": None,
+        }
+    )
+    try:
+        _stage10_write_funding_record(
+            marker_path,
+            network=network,
+            anchor_address=anchor_address,
+            funding_address=funding_address,
+            funded=False,
+            balance_sats=None,
+        )
+    except (OSError, VerificationError) as exc:
+        return stop10(f"funding record could not be written: {exc}")
+
+    if network == "testnet":
+        print(f"\nAnchor address (testnet): {funding_address}")
+        print(
+            "Claim "
+            f"{_STAGE10_TTN_FAUCET_CLAIM_SATS:,} test sats for this "
+            "address in your browser:"
+        )
+        print(f"  {_STAGE10_TTN_FAUCET_URL}")
+        print(
+            "The faucet pays out on testnet, spendable on receipt — no "
+            "confirmations to wait for."
+        )
+    else:
+        print(f"\nAnchor address (mainnet): {funding_address}")
+        print(
+            "Send at least the suggested "
+            f"{_STAGE10_SUGGESTED_MAINNET_FUNDING_SATS:,} sats from your "
+            "own wallet to that address."
+        )
+    print(
+        "The wizard checks the balance and continues once at least "
+        f"{_STAGE10_MIN_BALANCE_SATS} sats are visible at that address."
+    )
+
+    # Funding wait: check, then check-again or stop. No funds, no
+    # proceed; an uncheckable balance is unknown, never funded.
+    while True:
+        balance = _stage10_address_balance(funding_address, network)
+        if balance is None:
+            print(
+                "Could not check the balance: the chain lookup did not "
+                "answer. The funds may or may not be there — the wizard "
+                "does not guess."
+            )
+            stage10["balance_sats"] = None
+        elif balance >= _STAGE10_MIN_BALANCE_SATS:
+            print(
+                f"Funded: {balance:,} sats visible at {funding_address} "
+                f"({network})."
+            )
+            stage10.update({"funded": True, "balance_sats": balance})
+            try:
+                _stage10_write_funding_record(
+                    marker_path,
+                    network=network,
+                    anchor_address=anchor_address,
+                    funding_address=funding_address,
+                    funded=True,
+                    balance_sats=balance,
+                )
+            except (OSError, VerificationError) as exc:
+                return stop10(
+                    "funding was confirmed but could not be recorded: "
+                    f"{exc}"
+                )
+            break
+        else:
+            print(
+                f"Balance at {funding_address}: {balance:,} sats — not "
+                f"funded yet (need at least {_STAGE10_MIN_BALANCE_SATS})."
+            )
+            stage10["balance_sats"] = balance
+        try:
+            answer = input(
+                "Check the balance again, or stop here and resume later? "
+                "[c/s]: "
+            ).strip().lower()
+        except EOFError:
+            return stop10(
+                "funding was not confirmed; resume by re-running setup"
+            )
+        if answer in {"c", "check", "retry", "r"}:
+            continue
+        if answer in {"s", "stop", "q", "quit"}:
+            return stop10(
+                "funding was not confirmed; resume by re-running setup"
+            )
+        print("Enter 'c' to check again or 's' to stop.")
+
+    _setup_progress_done(
+        10,
+        "Network choice and funding",
+        f"{network} anchor address funded: "
+        f"{stage10['balance_sats']:,} sats",
+    )
+    stage10["status"] = "complete"
+    stage10["detail"] = (
+        f"{network} funding confirmed: "
+        f"{stage10['balance_sats']:,} sats at {funding_address}"
     )
     return 0
 
@@ -2726,7 +3154,13 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     if report["stage8"]["status"] != "complete":
         # The user stopped at the fork: demo only. Stage 9 does not run.
         return 0
-    return _setup_stage9(report, stop)
+    stage9_result = _setup_stage9(report, stop)
+    if stage9_result != 0:
+        return stage9_result
+    if report["stage9"]["status"] != "complete":
+        # Stage 9 did not complete: Stage 10 does not run.
+        return 0
+    return _setup_stage10(report, stop)
 
 
 def _setup(
@@ -2801,6 +3235,15 @@ def _setup(
             "anchor_address": None,
             "enrollment_proven": False,
         },
+        "stage10": {
+            "status": "not run",
+            "detail": "setup stopped before Stage 10",
+            "network": None,
+            "anchor_address": None,
+            "funding_address": None,
+            "funded": False,
+            "balance_sats": None,
+        },
         "journal": {"path": None, "status": "not created"},
     }
     try:
@@ -2839,6 +3282,10 @@ def _setup(
             if report["stage9"]["status"] == "in progress":
                 report["stage9"]["status"] = "stopped"
                 report["stage9"]["detail"] = detail
+        elif report["current_stage"] == "Stage 10 — network choice and funding":
+            if report["stage10"]["status"] == "in progress":
+                report["stage10"]["status"] = "stopped"
+                report["stage10"]["detail"] = detail
         elif report["current_stage"] == "Stage 5 — manual signing":
             report["signing"]["detail"] = (
                 f"failed ({detail}); the wizard did not sign"

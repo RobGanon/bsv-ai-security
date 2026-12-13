@@ -720,8 +720,8 @@ def test_stage8_real_v2_launch_reads_verified_artifact_descriptors(
     launched_envelopes = []
     verify = cli._setup_verify
 
-    def capture_verification(*args):
-        envelope = verify(*args)
+    def capture_verification(*args, **kwargs):
+        envelope = verify(*args, **kwargs)
         verified_envelopes.append(envelope)
         return envelope
 

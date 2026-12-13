@@ -599,7 +599,7 @@ def test_setup_self_check_report_covers_completed_run_without_private_material(
     assert "the wizard did not sign" in output
     assert "Stage 6: VERIFIED with 1 artifact(s)" in output
     assert "Stage 7: launched with child uid=1000, gid=1000" in output
-    assert "Anchoring: NOT PERFORMED — it is not built yet" in output
+    assert "Anchoring: NOT PERFORMED — this wizard run stops before anchoring" in output
     assert "journal.jsonl — seeded checkpoint 0" in output
     assert private_material not in output
 
@@ -1744,6 +1744,9 @@ _PROGRESS_CHECKLIST_LINES = (
     "[ ] 5. Manual signing — you sign in a second terminal",
     "[ ] 6. Verification — signature and artifact hashes",
     "[ ] 7. First verified launch",
+    "[ ] 8. Real manifest key — real keypair, re-seal, real launch",
+    "[ ] 9. Anchor identity — signer config, TOTP enrollment",
+    "[ ] 10. Network choice and funding — testnet faucet or mainnet funding",
 )
 
 
@@ -1760,7 +1763,7 @@ def test_setup_progress_display_shows_checklist_and_one_tick_per_stage(
 
     output = capsys.readouterr()
     assert result == 0
-    assert output.out.count("SealRun setup — 7 stages") == 1
+    assert output.out.count("SealRun setup — 10 stages") == 1
     for line in _PROGRESS_CHECKLIST_LINES:
         assert output.out.count(line) == 1
     # No upfront sudo preflight: Stages 1-6 run unprivileged, and only
@@ -1803,7 +1806,7 @@ def test_setup_progress_display_marks_failing_stage_and_stops(
 
     output = capsys.readouterr()
     assert result == 1
-    assert output.out.count("SealRun setup — 7 stages") == 1
+    assert output.out.count("SealRun setup — 10 stages") == 1
     assert "[>] 1. Environment ..." in output.out
     assert "[✓] 1. Environment —" in output.out
     assert "[>] 2. Keys ..." in output.out

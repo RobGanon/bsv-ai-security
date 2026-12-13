@@ -146,3 +146,52 @@ def test_encoder_accepts_uppercase_hex_and_stores_lowercase():
     fields = decode_anchor_payload(payload)
     assert fields["head_hash"] == "a" * 64
     assert fields["prev_txid"] == "a" * 64
+
+
+def test_verify_without_manifests_rejects_forged_release_seq(tmp_path):
+    # B11: without manifests the release_seq is still checked — the
+    # derivation runs with no binding material and returns 0 when the
+    # range holds no acceptance, so a forged non-zero release_seq
+    # over a head-matching payload is refused, not verified: True.
+    journal = write_journal(tmp_path / "audit.jsonl")
+    result = create_anchor_payload(journal, start_seq=1)
+    forged = encode_anchor_payload(
+        head_hash=result["head_hash"],
+        start_seq=result["start_seq"],
+        end_seq=result["end_seq"],
+        release_seq=999,
+        prev_txid=result["prev_txid"],
+    )
+    with pytest.raises(VerificationError, match="does not match"):
+        verify_journal_against_anchor(journal, forged)
+
+
+def test_verify_without_manifests_fails_closed_with_acceptances(tmp_path):
+    # B11: an acceptance in range with no manifests to check it
+    # against fails closed, as creation does.
+    journal = write_journal(tmp_path / "audit.jsonl")
+    key = PrivKey.generate()
+    payload = {
+        "schema": "sealrun-manifest-v1",
+        "release_id": "release-7",
+        "release_seq": 7,
+        "artifacts": [{"path": "a.txt", "sha256": "a" * 64, "size": 1}],
+    }
+    envelope = sign_manifest(payload, key)
+    record_manifest_acceptance(journal, 7, "release-7", manifest_hash(envelope))
+    result = create_anchor_payload(
+        journal, start_seq=1, manifests=[envelope],
+        public_key=key.pubkey_compressed(),
+    )
+    assert result["release_seq"] == 7
+    with pytest.raises(VerificationError, match="without manifests"):
+        verify_journal_against_anchor(
+            journal, bytes.fromhex(result["payload_hex"])
+        )
+    # With the binding supplied it verifies.
+    verified = verify_journal_against_anchor(
+        journal, bytes.fromhex(result["payload_hex"]),
+        [envelope], key.pubkey_compressed(),
+    )
+    assert verified["verified"] is True
+    assert verified["release_seq_rederived"] is True

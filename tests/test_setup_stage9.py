@@ -530,3 +530,60 @@ def test_stage9_enrollment_marker_mismatch_means_unproven(tmp_path):
     assert cli._stage9_enrollment_proven(marker, config, address) is False
     marker.unlink()
     assert cli._stage9_enrollment_proven(marker, config, address) is False
+
+
+def test_stage9_shows_totp_secret_once_via_otpauth_only(
+    tmp_path, monkeypatch, capsys
+):
+    # L-C6: the bare TOTP secret print from init_signer is suppressed
+    # in the wizard path; the otpauth:// URI is the single display.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _ = _run_stage9_setup(
+        tmp_path,
+        monkeypatch,
+        [*_demo_responses(artifact), *_stage8_responses()],
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    config = load_config(tmp_path / "keys" / "signer-config.json")
+    secret = config["totp"]["secret"]
+    assert "TOTP secret (shown once" not in output
+    assert "otpauth://totp/SealRun:alice?secret=" in output
+    # The secret appears exactly once in the whole output: inside the
+    # otpauth URI. It is not repeated bare anywhere.
+    assert output.count(secret) == 1
+
+
+def test_stage9_reuse_refuses_mismatched_key_file(
+    tmp_path, monkeypatch, capsys
+):
+    # L-W4: on the reuse path the config's key_file must be the key
+    # file the wizard permission-checks; a config pointing elsewhere
+    # stops fail-closed instead of passing stage 9 on an unrelated file.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _ = _run_stage9_setup(
+        tmp_path,
+        monkeypatch,
+        [*_demo_responses(artifact), *_stage8_responses()],
+    )
+    assert result == 0
+
+    config_path = tmp_path / "keys" / "signer-config.json"
+    config = load_config(config_path)
+    config["key_file"] = str((tmp_path / "keys" / "elsewhere.wif").resolve())
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    config_path.chmod(0o600)
+
+    result, _ = _run_stage9_setup(
+        tmp_path, monkeypatch, _resume_responses(artifact)
+    )
+
+    assert result == 1
+    output = capsys.readouterr()
+    assert "does not match the wizard anchor key file" in output.err
+    assert "Stage 9: STOPPED" in output.out

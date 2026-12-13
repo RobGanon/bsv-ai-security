@@ -255,8 +255,10 @@ def test_build_bump_rejects_bad_input():
 def _spec_header(bits=0x207FFFFF, grind=True):
     """Stub header carrying the spec root. With grind=True the nonce is
     advanced until the header meets its (easiest) target, so the stub
-    passes proof-of-work the way a real header does."""
-    from sealrun.spv import verify_pow
+    passes proof-of-work the way a real header does. The hash is the
+    recomputed double-SHA256 of the header bytes, as the BUMP verifier
+    now binds it (L-A3)."""
+    from sealrun.spv import header_hash, verify_pow
 
     nonce = 0
     while True:
@@ -271,6 +273,7 @@ def _spec_header(bits=0x207FFFFF, grind=True):
             hash="00" * 32,
         )
         if not grind or verify_pow(header.to_bytes(), bits):
+            header.hash = header_hash(header.to_bytes())
             return header
         nonce += 1
         if nonce > 100000:
@@ -289,12 +292,27 @@ class _StubFetcher:
 
 
 def test_bump_verifier_accepts_spec_proof():
+    from sealrun.spv import header_hash
+
+    header = _StubFetcher().header
     verdict = BUMPVerifier(_StubFetcher()).verify_bump_for_tx(
         SPEC_TXIDS[0], parse_bump_json(SPEC_JSON)
     )
     assert verdict.verified is True
     assert verdict.blockheight == 813706
-    assert verdict.blockhash == "00" * 32
+    assert verdict.blockhash == header_hash(header.to_bytes())
+
+
+def test_bump_verifier_rejects_header_hash_mismatch():
+    # L-A3: a header whose fields were edited after the hash was
+    # copied from the real block must not pass the BUMP path.
+    header = _spec_header()
+    header.hash = "00" * 32
+    verdict = BUMPVerifier(_StubFetcher(header=header)).verify_bump_for_tx(
+        SPEC_TXIDS[0], parse_bump_json(SPEC_JSON)
+    )
+    assert verdict.verified is False
+    assert "hash does not match" in verdict.reason
 
 
 def test_bump_verifier_rejects_wrong_height_header():

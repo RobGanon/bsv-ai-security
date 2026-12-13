@@ -1,14 +1,14 @@
 """Stage 10 (guided anchoring flow) wizard tests.
 
 Covers the network choice and funding check after the Stage 9 signer
-config: the testnet default with the TTN faucet path, the mainnet
-explicit-confirmation screen (accept and decline), the funding wait
-(check-again / stop), the no-funds and uncheckable-balance fail-closed
-stops, resume (funded addresses are not re-asked or re-checked,
-unfunded ones resume at the funding wait), and the fork-stop skip.
-Drives cli.main(argv) in-process with canned input, like
-tests/test_setup_stage8.py and tests/test_setup_stage9.py. The chain
-lookup is always mocked — no live network.
+config: the testnet default with the TTN faucet path, the mainnet stop
+(mainnet signing is not enabled in this build, so no mainnet funding
+is collected), the funding wait (check-again / stop), the no-funds and
+uncheckable-balance fail-closed stops, resume (funded addresses are
+re-checked on resume, unfunded ones resume at the funding wait), and
+the fork-stop skip. Drives cli.main(argv) in-process with canned
+input, like tests/test_setup_stage8.py and tests/test_setup_stage9.py.
+The chain lookup is always mocked — no live network.
 """
 
 import builtins
@@ -188,9 +188,13 @@ def test_stage10_testnet_funded_completes(tmp_path, monkeypatch, capsys):
     }
 
 
-def test_stage10_mainnet_confirmation_accepts_and_funds(
+def test_stage10_mainnet_stops_signing_not_enabled(
     tmp_path, monkeypatch, capsys
 ):
+    # B6: mainnet signing is not enabled in this build — the signer
+    # refuses mainnet unconditionally — so choosing mainnet stops the
+    # stage with that stated, before any funding is asked for, and
+    # nothing is recorded.
     artifact = tmp_path / "artifact.txt"
     artifact.write_text("demo", encoding="utf-8")
 
@@ -202,56 +206,12 @@ def test_stage10_mainnet_confirmation_accepts_and_funds(
         stage10_balance=10_000,
     )
 
-    assert result == 0
-    assert len(seen["network"]) == 1
-    assert len(seen["confirm"]) == 1
-    assert seen["wait"] == []
-    testnet_address = _anchor_address(tmp_path)
-    mainnet_address = cli._stage10_funding_address(testnet_address, "mainnet")
-    assert mainnet_address.startswith("1")
-    assert mainnet_address != testnet_address
-    assert calls == [(mainnet_address, "mainnet")]
-    output = capsys.readouterr().out
-    assert "Mainnet confirmation — this spends real BSV." in output
-    assert f"Anchor address (mainnet): {mainnet_address}" in output
-    assert "Suggested funding: 10,000 sats" in output
-    assert "enough for about 20 anchors" in output
-    assert "Funded: 10,000 sats visible" in output
-    assert "Stage 10: COMPLETE" in output
-    assert (
-        f"network mainnet; anchor address {mainnet_address}; funded: yes; "
-        "balance: 10,000 sats"
-    ) in output
-    marker = json.loads(
-        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
-    )
-    assert marker["network"] == "mainnet"
-    assert marker["anchor_address"] == testnet_address
-    assert marker["funding_address"] == mainnet_address
-    assert marker["funded"] is True
-    assert marker["balance_sats"] == 10_000
-
-
-def test_stage10_mainnet_confirmation_declined_stops_fail_closed(
-    tmp_path, monkeypatch, capsys
-):
-    artifact = tmp_path / "artifact.txt"
-    artifact.write_text("demo", encoding="utf-8")
-
-    result, seen, calls = _run_stage10_setup(
-        tmp_path,
-        monkeypatch,
-        _full_responses(artifact),
-        stage10_network="2",
-        stage10_confirm="nope",
-    )
-
     assert result == 1
     assert len(seen["network"]) == 1
-    assert len(seen["confirm"]) == 1
+    assert seen["confirm"] == []
     assert calls == []
     output = capsys.readouterr()
-    assert "mainnet confirmation was declined" in output.err
+    assert "mainnet signing is not enabled" in output.err
     assert "Self-check report: STOPPED at Stage 10" in output.out
     assert "Stage 10: STOPPED" in output.out
     assert "funding NOT CHECKED" in output.out
@@ -335,6 +295,9 @@ def test_stage10_unknown_balance_is_not_zero(tmp_path, monkeypatch, capsys):
     output = capsys.readouterr()
     assert "Could not check the balance" in output.out
     assert "does not guess" in output.out
+    # B10: the failure message points at the explorer so the user can
+    # confirm funding out-of-band instead of looping on a dead lookup.
+    assert "test.whatsonchain.com/address/" in output.out
     assert "Funded:" not in output.out
     assert "Stage 10: STOPPED" in output.out
     assert "funded: no; balance: unknown" in output.out
@@ -365,32 +328,61 @@ def test_stage10_unknown_then_recheck_funds(tmp_path, monkeypatch, capsys):
     assert "Stage 10: COMPLETE" in output
 
 
-def test_stage10_resume_funded_does_not_recheck(tmp_path, monkeypatch, capsys):
+def test_stage10_resume_funded_rechecks_balance(tmp_path, monkeypatch, capsys):
+    # B7: a funded record is a resume hint, not a verdict. Resume
+    # re-checks the balance: still funded completes, spent/moved funds
+    # return to the funding wait, an uncheckable balance stops.
     artifact = tmp_path / "artifact.txt"
     artifact.write_text("demo", encoding="utf-8")
     result, _, _ = _run_stage10_setup(
         tmp_path, monkeypatch, _full_responses(artifact)
     )
     assert result == 0
+    address = _anchor_address(tmp_path)
 
-    def exploding_balance(address, network, **kwargs):
-        raise AssertionError("funded address must not be re-checked")
-
+    # Still funded: one re-check, completes.
     result, seen, calls = _run_stage10_setup(
         tmp_path,
         monkeypatch,
         _resume_responses(artifact),
-        balance_fn=exploding_balance,
+        balance_fn=lambda address, network: 100_000,
     )
-
     assert result == 0
     assert seen["network"] == []
     assert seen["confirm"] == []
     assert seen["wait"] == []
-    assert calls == []
+    assert calls == [(address, "testnet")]
     output = capsys.readouterr().out
-    assert "already confirmed on an earlier run" in output
+    assert "Anchor funding re-checked" in output
     assert "Stage 10: COMPLETE" in output
+
+    # Funds moved since: back to the funding wait, then stop.
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _resume_responses(artifact),
+        balance_fn=lambda address, network: 0,
+        stage10_wait="s",
+    )
+    assert result == 1
+    assert seen["network"] == []
+    assert calls == [(address, "testnet")]
+    output = capsys.readouterr()
+    assert "below the 500-sat minimum" in output.out
+    assert "Stage 10: STOPPED" in output.out
+
+    # Balance uncheckable: stop, do not trust the record.
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _resume_responses(artifact),
+        balance_fn=lambda address, network: None,
+    )
+    assert result == 1
+    assert calls == [(address, "testnet")]
+    output = capsys.readouterr()
+    assert "could not be re-checked" in output.err
+    assert "Stage 10: STOPPED" in output.out
 
 
 def test_stage10_fork_stop_skips_stage10(tmp_path, monkeypatch, capsys):
@@ -475,7 +467,11 @@ def test_stage10_funding_address_derivation():
 
 def test_stage10_funding_record_mismatch_means_redo(tmp_path):
     marker = tmp_path / "stage10-funding.json"
-    address = "mtTestAddress"
+    # A real testnet address: the record validator now cross-checks
+    # the funding address against the anchor address (L-A2), so a
+    # fake address would fail derivation and read as no record.
+    address = PrivKey.generate().address("testnet")
+    other_address = PrivKey.generate().address("testnet")
 
     marker.write_text(
         json.dumps(
@@ -494,6 +490,22 @@ def test_stage10_funding_record_mismatch_means_redo(tmp_path):
     assert record["network"] == "testnet"
     assert record["funded"] is True
     assert cli._stage10_funding_record(marker, "other") is None
+
+    # L-A2: a funding address that is not the expected derivation of
+    # the anchor address is treated as no record at all.
+    marker.write_text(
+        json.dumps(
+            {
+                "network": "testnet",
+                "anchor_address": address,
+                "funding_address": other_address,
+                "funded": True,
+                "balance_sats": 100_000,
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert cli._stage10_funding_record(marker, address) is None
 
     marker.write_text(
         json.dumps(
@@ -627,3 +639,38 @@ def test_stage10_funding_amounts_are_single_named_constants():
     assert cli._STAGE10_MIN_BALANCE_SATS == 500
     assert cli._STAGE10_TTN_FAUCET_CLAIM_SATS == 100_000
     assert cli._STAGE10_TTN_FAUCET_URL == _FAUCET_URL
+
+
+def test_stage10_funding_address_validates_testnet_form():
+    # L-A1: the testnet path no longer returns the stage-9 address
+    # verbatim; a garbage or wrong-network address stops the stage.
+    key = PrivKey.generate()
+    assert (
+        cli._stage10_funding_address(key.address("testnet"), "testnet")
+        == key.address("testnet")
+    )
+    with pytest.raises(ValueError):
+        cli._stage10_funding_address("not an address", "testnet")
+    with pytest.raises(ValueError):
+        cli._stage10_funding_address(key.address("mainnet"), "testnet")
+
+
+def test_stage10_completion_names_the_manual_next_step(
+    tmp_path, monkeypatch, capsys
+):
+    # B8: the wizard ends at "funded" and says so, with the manual
+    # next step and that `sealrun anchor` is coming.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _, _ = _run_stage10_setup(
+        tmp_path, monkeypatch, _full_responses(artifact)
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert "Stages 11–12" in output
+    assert "sealrun anchor" in output
+    assert "sealrun anchor-payload" in output
+    assert "Anchoring: NOT PERFORMED" in output
+    assert "it is not built yet" not in output

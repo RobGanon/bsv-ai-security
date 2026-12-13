@@ -507,6 +507,7 @@ def test_cli_export_writes_unsigned_hex_and_prints_summary(
         "--funding-vout", str(FUNDING_VOUT),
         "--change-address", TEST_ADDRESS,
         "--woc-base", "https://woc.example",
+        "--confirm-mainnet",
     ])
     assert rc == 0
     unsigned_hex = out_file.read_text().strip()
@@ -574,6 +575,7 @@ def test_cli_broadcast_signed_broadcasts_and_records(
         "--funding-vout", str(FUNDING_VOUT),
         "--change-address", TEST_ADDRESS,
         "--woc-base", "https://woc.example",
+        "--confirm-mainnet",
     ]) == 0
     signed_hex = _sign(unsigned_file.read_text().strip())
     expected_txid = parse_tx(bytes.fromhex(signed_hex)).txid()
@@ -587,6 +589,7 @@ def test_cli_broadcast_signed_broadcasts_and_records(
         "--funding-vout", str(FUNDING_VOUT),
         "--change-address", TEST_ADDRESS,
         "--woc-base", "https://woc.example",
+        "--confirm-mainnet",
     ])
     assert rc == 0
     store = json.loads(record_path.read_text())
@@ -617,3 +620,42 @@ def test_export_payload_summary_matches_decoded_record(tmp_path):
     result = _export(_publisher(tmp_path), woc)
     decoded = decode_anchor_payload(bytes.fromhex(result["record"]["payload_hex"]))
     assert result["payload"] == decoded
+
+
+def test_cli_export_explicit_woc_base_needs_confirm(tmp_path, monkeypatch):
+    # B2: the offline-signing modes refuse mainnet, but a mainnet
+    # --woc-base under --network testnet would still broadcast real
+    # funds — so a non-built-in base needs --confirm-mainnet here too.
+    from sealrun import cli as cli_mod
+
+    journal = _journal(tmp_path)
+    monkeypatch.delenv("ANCHOR_WIF", raising=False)
+    rc = cli_mod.main([
+        "publish",
+        "--journal", str(journal),
+        "--anchor-record", str(tmp_path / "anchors.json"),
+        "--export-unsigned", str(tmp_path / "unsigned.hex"),
+        "--funding-txid", FUNDING_TXID,
+        "--change-address", TEST_ADDRESS,
+        "--woc-base", "https://woc.example",
+    ])
+    assert rc == 1
+
+
+def test_cli_broadcast_signed_explicit_woc_base_needs_confirm(
+    tmp_path, monkeypatch
+):
+    from sealrun import cli as cli_mod
+
+    journal = _journal(tmp_path)
+    monkeypatch.delenv("ANCHOR_WIF", raising=False)
+    rc = cli_mod.main([
+        "publish",
+        "--journal", str(journal),
+        "--anchor-record", str(tmp_path / "anchors.json"),
+        "--broadcast-signed", str(tmp_path / "signed.hex"),
+        "--funding-txid", FUNDING_TXID,
+        "--change-address", TEST_ADDRESS,
+        "--woc-base", "https://woc.example",
+    ])
+    assert rc == 1

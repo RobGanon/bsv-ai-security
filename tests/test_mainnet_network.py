@@ -315,6 +315,9 @@ def test_cli_publish_mainnet_broadcast_wires_mainnet(tmp_path, monkeypatch):
 
     monkeypatch.setattr("sealrun.cli.WoCBroadcaster", FakeBroadcaster)
     monkeypatch.setenv("ANCHOR_WIF", _key1_mainnet_wif())
+    monkeypatch.setenv(
+        "SEALRUN_BSV_MAINNET_CONFIRM", "I_UNDERSTAND_MAINNET_RISK"
+    )
     journal = tmp_path / "audit.jsonl"
     append_audit_event(journal, "test", "first")
     assert (
@@ -375,6 +378,9 @@ def test_cli_publish_mainnet_broadcast_refuses_testnet_wif(
     tmp_path, capsys, monkeypatch
 ):
     monkeypatch.setenv("ANCHOR_WIF", _key1_testnet_wif())
+    monkeypatch.setenv(
+        "SEALRUN_BSV_MAINNET_CONFIRM", "I_UNDERSTAND_MAINNET_RISK"
+    )
     journal = tmp_path / "audit.jsonl"
     append_audit_event(journal, "test", "first")
     assert (
@@ -406,6 +412,9 @@ def test_cli_publish_explicit_woc_base_wins(tmp_path, monkeypatch):
 
     monkeypatch.setattr("sealrun.cli.WoCBroadcaster", FakeBroadcaster)
     monkeypatch.setenv("ANCHOR_WIF", _key1_mainnet_wif())
+    monkeypatch.setenv(
+        "SEALRUN_BSV_MAINNET_CONFIRM", "I_UNDERSTAND_MAINNET_RISK"
+    )
     journal = tmp_path / "audit.jsonl"
     append_audit_event(journal, "test", "first")
     assert (
@@ -433,3 +442,163 @@ def test_cli_publish_rejects_unknown_network(tmp_path):
     append_audit_event(journal, "test", "first")
     with pytest.raises(SystemExit):
         main(_publish_args(tmp_path, "--network", "bogus"))
+
+
+# --- B1: the env-var guard is live on the broadcast path -----------------
+
+
+def test_cli_publish_mainnet_broadcast_needs_env_literal(
+    tmp_path, capsys, monkeypatch
+):
+    # B1: --confirm-mainnet alone is no longer enough; the
+    # SEALRUN_BSV_MAINNET_CONFIRM literal is the second guard.
+    monkeypatch.setenv("ANCHOR_WIF", _key1_mainnet_wif())
+    monkeypatch.delenv("SEALRUN_BSV_MAINNET_CONFIRM", raising=False)
+    journal = tmp_path / "audit.jsonl"
+    append_audit_event(journal, "test", "first")
+    assert (
+        main(
+            _publish_args(
+                tmp_path,
+                "--network",
+                "mainnet",
+                "--broadcast",
+                "--confirm-mainnet",
+                "--funding-txid",
+                "aa" * 32,
+            )
+        )
+        == 1
+    )
+    assert "SEALRUN_BSV_MAINNET_CONFIRM" in capsys.readouterr().err
+
+
+# --- B2: a non-built-in --woc-base needs --confirm-mainnet --------------
+
+
+def _fake_broadcaster(monkeypatch):
+    captured = {}
+
+    class FakeBroadcaster:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        def broadcast(self, payload_hex):
+            return "bb" * 32
+
+    monkeypatch.setattr("sealrun.cli.WoCBroadcaster", FakeBroadcaster)
+    return captured
+
+
+def test_cli_publish_testnet_explicit_woc_base_needs_confirm(
+    tmp_path, capsys, monkeypatch
+):
+    # B2: the endpoint decides the chain, not --network. An explicit
+    # non-default base under testnet without --confirm-mainnet refuses.
+    _fake_broadcaster(monkeypatch)
+    monkeypatch.setenv("ANCHOR_WIF", _key1_testnet_wif())
+    journal = tmp_path / "audit.jsonl"
+    append_audit_event(journal, "test", "first")
+    assert (
+        main(
+            _publish_args(
+                tmp_path,
+                "--broadcast",
+                "--woc-base",
+                "https://example.invalid",
+                "--funding-txid",
+                "aa" * 32,
+            )
+        )
+        == 1
+    )
+    assert "--confirm-mainnet" in capsys.readouterr().err
+
+
+def test_cli_publish_testnet_explicit_woc_base_with_confirm(
+    tmp_path, monkeypatch
+):
+    captured = _fake_broadcaster(monkeypatch)
+    monkeypatch.setenv("ANCHOR_WIF", _key1_testnet_wif())
+    journal = tmp_path / "audit.jsonl"
+    append_audit_event(journal, "test", "first")
+    assert (
+        main(
+            _publish_args(
+                tmp_path,
+                "--broadcast",
+                "--confirm-mainnet",
+                "--woc-base",
+                "https://example.invalid",
+                "--funding-txid",
+                "aa" * 32,
+            )
+        )
+        == 0
+    )
+    assert captured["base_url"] == "https://example.invalid"
+
+
+def test_cli_publish_explicit_builtin_default_base_needs_no_confirm(
+    tmp_path, monkeypatch
+):
+    # B2: spelling out the built-in default is not a different
+    # endpoint, so it needs no extra confirmation.
+    captured = _fake_broadcaster(monkeypatch)
+    monkeypatch.setenv("ANCHOR_WIF", _key1_testnet_wif())
+    journal = tmp_path / "audit.jsonl"
+    append_audit_event(journal, "test", "first")
+    assert (
+        main(
+            _publish_args(
+                tmp_path,
+                "--broadcast",
+                "--woc-base",
+                WOC_TTN_BASE,
+                "--funding-txid",
+                "aa" * 32,
+            )
+        )
+        == 0
+    )
+    assert captured["base_url"] == WOC_TTN_BASE
+
+
+# --- B3: fee cap on publish --broadcast ----------------------------------
+
+
+def test_cli_publish_broadcast_fee_cap(tmp_path, capsys, monkeypatch):
+    # B3: a typo'd --fee-sats above the cap (default 10,000) refuses
+    # before any network call; at the cap it broadcasts.
+    captured = _fake_broadcaster(monkeypatch)
+    monkeypatch.setenv("ANCHOR_WIF", _key1_testnet_wif())
+    journal = tmp_path / "audit.jsonl"
+    append_audit_event(journal, "test", "first")
+    assert (
+        main(
+            _publish_args(
+                tmp_path,
+                "--broadcast",
+                "--fee-sats",
+                "10001",
+                "--funding-txid",
+                "aa" * 32,
+            )
+        )
+        == 1
+    )
+    assert "exceeds" in capsys.readouterr().err
+    assert (
+        main(
+            _publish_args(
+                tmp_path,
+                "--broadcast",
+                "--fee-sats",
+                "10000",
+                "--funding-txid",
+                "aa" * 32,
+            )
+        )
+        == 0
+    )
+    assert captured["fee_sats"] == 10000

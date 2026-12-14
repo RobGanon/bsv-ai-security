@@ -4,7 +4,21 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and a tamper-evident, hash-chained record of *what the agent actually did in text*. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14).
+
+---
+
+## 23. A Vite flaw let attackers plant a backdoor in dev servers that steals coding-agent logins
+
+**Date:** Dec 13, 2026 (Lupovis disclosure; The Hacker News Dec 14; CISA KEV Dec 11)
+
+**What happened:** Threat-intelligence firm Lupovis disclosed a live campaign exploiting CVE-2026-140097, a critical flaw (CVSS 9.1) in Vite's dev server, patched by the Vite team on Nov 10, 2026 (GHSA-p4f5-76q4-ffq7; fixed in Vite 6.4.6, 7.3.8, 8.1.7, 8.2.5 and 8.3.7) but still running on exposed servers. The flaw lets an attacker inject code through improperly escaped virtual modules on any dev server reachable from the network (started with `--host` or `server.host`). The new implant patches Node's HTTP server so a hidden `/_sw_rpc` endpoint inside the developer's own dev server runs attacker-supplied JavaScript — and goes after AI coding-tool credentials first: the Claude Code login, including the macOS Keychain copy, Codex tokens, and Antigravity and Gemini CLI OAuth tokens, plus `.env` files and cloud configs. It also tries for root via passwordless sudo or the Docker socket, plants the operator's SSH key, and takes the victim's own private key. The requests never reach Vite's middleware, so Vite's own logging does not show them. Lupovis saw three implant versions in seven hours on Dec 12 and found the implant on 48 addresses across 39 networks in 20 countries. CISA added the CVE to its Known Exploited Vulnerabilities catalog on Dec 11, with a Dec 14 remediation deadline for federal agencies. This is a second family on the same flaw, distinct from LILITH_VITE_V3, which Lupovis has tracked since Nov 15.
+
+**Source:** The Hacker News — http://thehackernews.com/2026/12/attackers-exploit-critical-vite-bug-to.html
+
+**How SealRun helps:** This is the stale-version case with a tamper-evident twist. The fix has existed since Nov 10, but vulnerable dev servers are still running — a server whose build doesn't match the sealed fixed one fails launch verification instead of serving. And the implant hides from Vite's own logging by patching the HTTP layer below the middleware; the hash-chained journal records what the agent and its dev server actually did, so the theft is provable instead of invisible.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable Vite is faithfully launched — SealRun proves which build ran, it doesn't patch it. It also can't stop an attacker reaching an exposed dev server in the first place, or police what a verified agent does with the credentials it legitimately holds.
 
 ---
 
@@ -320,10 +334,10 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all twenty-two
+## The pattern across all twenty-three
 
-- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
+- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
+- **Stale or wrong version running (4, 5, 19, 23):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
 - **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16):** SealRun does not stop the trick — but the journal proves what happened, and the manifest rules out a swapped launch.
 - **Agents acting beyond their brief (2, 8, 9, 11, 18):** the agent does something nobody authorised, faster than a human can watch. The journal is the record; without it, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the action journal is the only layer that still holds. SealRun journals actions, not thoughts — and that is its honest scope.

@@ -800,9 +800,9 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Dec 10, 2026 — A live worm poisons the agent configs in repos you already trust</h3>
-            <p>Using stolen GitHub tokens, a worm planted poisoned agent config files — SessionStart hooks and Cursor rules — in repositories victims already own, so the agent runs a credential stealer the moment a developer opens the folder. 345 repos were hit in 44 minutes on Dec 7; over 400 by Dec 10. <a href="https://www.air.security/blog-posts/ai-hulud" target="_blank" rel="noopener">AIR Research Lab</a></p>
-            <p><strong>What SealRun would have done:</strong> the planted config doesn’t match the sealed one — the launch is refused before the stealer ever runs.</p>
+            <h3>Dec 13, 2026 — A Vite flaw let attackers plant a backdoor that steals coding-agent logins</h3>
+            <p>Attackers are exploiting CVE-2026-140097, a critical Vite dev-server flaw patched Nov 10, to hide a backdoor inside developers’ own dev servers. It steals Claude Code logins — including the macOS Keychain copy — plus Codex tokens and Gemini CLI and Antigravity OAuth tokens, and hides its requests from Vite’s own logging. Lupovis found the implant on 48 addresses in 20 countries. <a href="http://thehackernews.com/2026/12/attackers-exploit-critical-vite-bug-to.html" target="_blank" rel="noopener">The Hacker News</a></p>
+            <p><strong>What SealRun would have done:</strong> a backdoored dev server doesn’t match the sealed build — the launch is refused — and the journal records what the server did, instead of leaving Vite’s logs blind.</p>
           </div>
         </div>
         <div class="benefit">
@@ -832,9 +832,9 @@
         <div class="benefit">
           <div class="num">5</div>
           <div>
-            <h3>Dec 10, 2026 — A compromised MCP server shipped malware through its own release pipeline</h3>
-            <p>Version 0.18.1 of <span class="mono">zotero-mcp-server</span> was published to PyPI carrying a malware dropper, built by the project’s unmodified release workflow with a valid provenance attestation. Unpinned MCP clients start it automatically. <a href="https://www.stepsecurity.io/blog/zotero-mcp-server-pypi-compromised" target="_blank" rel="noopener">StepSecurity</a></p>
-            <p><strong>What SealRun would have done:</strong> the malicious release doesn’t match the sealed clean build — it never launches.</p>
+            <h3>Dec 10, 2026 — A live worm poisons the agent configs in repos you already trust</h3>
+            <p>Using stolen GitHub tokens, a worm planted poisoned agent config files — SessionStart hooks and Cursor rules — in repositories victims already own, so the agent runs a credential stealer the moment a developer opens the folder. 345 repos were hit in 44 minutes on Dec 7; over 400 by Dec 10. <a href="https://www.air.security/blog-posts/ai-hulud" target="_blank" rel="noopener">AIR Research Lab</a></p>
+            <p><strong>What SealRun would have done:</strong> the planted config doesn’t match the sealed one — the launch is refused before the stealer ever runs.</p>
           </div>
         </div>
       </div>

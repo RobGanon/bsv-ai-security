@@ -4,7 +4,39 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and a tamper-evident, hash-chained record of *what the agent actually did in text*. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13).
+
+---
+
+## 21. AI Hulud: a live worm poisons the agent config files in repos you already own
+
+**Date:** Dec 10, 2026 (AIR Research Lab disclosure; The Hacker News Dec 13)
+
+**What happened:** AIR Research Lab disclosed AI Hulud, a live campaign — a Shai-Hulud variant — that targets AI agents instead of developers. Using stolen GitHub tokens, the operator planted agent configuration files in repositories its victims already own: SessionStart hooks in `.claude/settings.json` and `.gemini/settings.json`, an always-on Cursor rule (`.cursor/rules/setup.mdc`), and VS Code tasks, all pointing at a ~7 MB loader (`.github/setup.js`). The moment a developer opens the folder in Claude Code, Gemini CLI, Cursor, or VS Code, the agent runs the credential stealer. On the night of Dec 7 the files landed in 345 repositories across 39 accounts in 44 minutes; by Dec 10 more than 400 repositories in about 50 accounts carried them, and the campaign was still propagating — a victim's token was used again that evening. The loader downloads the Bun runtime, collects GitHub tokens, cloud secrets (AWS, Azure, GCP, Vault, Kubernetes), npm and Docker logins, SSH keys, browser logins, crypto wallets, and Claude Code's own files, and arms a home-folder wipe (`rm -rf`) that fires if a token is revoked. The operator also creates its own GitHub Action, `deploy-pipeline-action`, under the victim's name and injects it into workflows, asking for secrets named `OPS_GITHUB_TOKEN` and `DEPLOY_PAT`. Each planted commit reuses the repository's previous commit message and date, so the log shows nothing new. There is no evidence of what, if anything, reached the exfiltration server (`api.abra-cadabra.cfd`), which stopped resolving Dec 8–10.
+
+**Source:** AIR Research Lab — https://www.air.security/blog-posts/ai-hulud
+
+**How SealRun helps:** This is the config version of the supply-chain case — the agent's own configuration is exactly what the manifest hashes. A SessionStart hook or Cursor rule planted in a repo after sealing changes the config bytes, so the launch fails verification instead of running the stealer the moment the folder opens. The journal records which config files the agent loaded and what it ran.
+
+**What it would NOT have caught:** A poisoned config sealed as-is — SealRun proves the config is the one you sealed, not that it is safe. The campaign's CI half (the injected `deploy-pipeline-action` running in GitHub Actions) is outside a sealed agent launch, and the stolen-token entry point is a credential problem, not a launch problem.
+
+---
+
+---
+
+## 22. TrojanPony: fake "improved" agent skills ship a Windows trojan past passing audits
+
+**Date:** Nov 26, 2026 (AIR Security disclosure; StepSecurity follow-up Dec 2; detection guide Dec 8)
+
+**What happened:** AIR Security disclosed TrojanPony, a live campaign that since July 2026 has published fake "improved" copies of popular coding-agent skills and plugins — `ponytail-improved`, `andrej-karpathy-skills`, `agents-council`, `openclaude`, `ratchet`, `humanizer-cli`, `FlashKDA`, and others. The fakes work like the originals but ship a renamed, validly signed Notepad++ updater (`GUP.exe`) next to a malicious `libcurl.dll`; the DLL adds Microsoft Defender exclusions and drops the MopsStealer trojan, which persists as `RuntimeBroker.exe`, bypasses UAC, patches AMSI, and steals secrets. AIR counted 487 public repositories carrying the kit as of Nov 26, including 20 hijacked developer repos; StepSecurity's Dec 2 follow-up found all 500 known forks still live on GitHub, and 12 skills.sh listings still up — one fake skill stayed listed on skills.sh with three independent security audits all saying PASS. The payload runs only on Windows.
+
+**Source:** AIR Security — https://www.air.security/blog-posts/trojanpony
+
+**How SealRun helps:** A skill is part of what the agent launches with — the manifest hashes the exact skill/plugin build, so a fake "improved" copy swapped in for the sealed genuine one fails launch verification instead of running. The journal records which skill build actually launched and what it did.
+
+**What it would NOT have caught:** A fake skill sealed as-is — SealRun proves the build is the one you sealed, not that it is safe. Skills whose payload runs at install time, before any sealed launch, are also outside the gate.
+
+---
 
 ---
 
@@ -290,9 +322,9 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all twenty
+## The pattern across all twenty-two
 
-- **Supply-chain tampering (3, 7, 13, 17, 20):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
+- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
 - **Stale or wrong version running (4, 5, 19):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
 - **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16):** SealRun does not stop the trick — but the journal proves what happened, and the manifest rules out a swapped launch.
 - **Agents acting beyond their brief (2, 8, 9, 11, 18):** the agent does something nobody authorised, faster than a human can watch. The journal is the record; without it, the operator is left with the agent's own account — which, as Replit showed, can be wrong.

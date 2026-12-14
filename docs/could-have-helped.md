@@ -22,7 +22,6 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
----
 
 ## 22. TrojanPony: fake "improved" agent skills ship a Windows trojan past passing audits
 
@@ -38,7 +37,6 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
----
 
 ## 20. Fake Anthropic SDK packages on PyPI shadow the real one and steal credentials on import
 

@@ -300,7 +300,7 @@ def _confirm_setup(prompt: str) -> bool:
 
 
 # Progress display for `sealrun setup`: a live, plain-text checklist of the
-# seven stages. Display only — it never changes what is sealed, signed,
+# twelve stages. Display only — it never changes what is sealed, signed,
 # verified, or journaled. Plain print() lines, ASCII marks only, so the
 # output survives piping, logging, copy-paste, and terminal capture.
 _SETUP_PROGRESS_STAGES = (
@@ -315,6 +315,7 @@ _SETUP_PROGRESS_STAGES = (
     (9, "Anchor identity", "signer config, TOTP enrollment"),
     (10, "Network choice and funding", "testnet faucet or mainnet funding"),
     (11, "First anchor", "ceremony approval, broadcast, explorer link"),
+    (12, "Done, and what happens next", "summary, ongoing rhythm, docs pointer"),
 )
 
 # Stage 8 (guided anchoring flow): paths for the real manifest signing
@@ -1591,6 +1592,13 @@ def _setup_self_check_report(report: dict) -> None:
             "anchoring; the first anchor is a separate step, see "
             "docs/guided-anchoring-flow.md"
         )
+
+    stage12 = report.get("stage12")
+    if stage12 is not None and stage12.get("status") not in (None, "not run"):
+        status = str(stage12["status"]).upper()
+        detail = stage12.get("detail") or ""
+        print(f"Stage 12: {status} — {detail}")
+
     journal = report["journal"]
     path = journal["path"] if journal["path"] is not None else "not created"
     print(f"Journal: {path} — {journal['status']}")
@@ -2615,7 +2623,7 @@ def _stage10_print_next_steps() -> None:
 
     The wizard continues to Stage 11 on this run, and `sealrun anchor`
     repeats the same anchor later. Stage 12 (summary + ongoing rhythm)
-    is the next build slice. The manual equivalent — `sealrun
+    follows Stage 11. The manual equivalent — `sealrun
     anchor-payload`, then `sealrun signer expect` / `sealrun signer
     sign`, then broadcast — is documented in
     docs/guided-anchoring-flow.md. Printed on both the first-time and
@@ -2627,8 +2635,8 @@ def _stage10_print_next_steps() -> None:
         "signing ceremony (username, password, and an "
         "authenticator-app code) before broadcasting — or anchor later "
         "with `sealrun anchor`. Note the faucet payout txid now: "
-        "Stage 11 will ask for it. Stage 12 (summary + ongoing "
-        "rhythm) is the next build slice. The manual equivalent is "
+        "Stage 11 will ask for it. Stage 12 then summarises the "
+        "setup and what happens next. The manual equivalent is "
         "`sealrun anchor-payload`, then `sealrun signer expect` / "
         "`sealrun signer sign`, then broadcast — see "
         "docs/guided-anchoring-flow.md."
@@ -3734,6 +3742,90 @@ def _setup_stage11(report: dict, stop) -> int:
     return 0
 
 
+def _setup_stage12(report: dict, stop) -> int:
+    """Stage 12 — done, and what happens next (guided anchoring flow).
+
+    Runs after Stage 11 completes. Display-only: reads the real key
+    ID (Stage 8), anchor address and network (Stages 9/10), and first
+    anchor txid and explorer link (Stage 11) from the report and
+    prints the summary screen plus the ongoing rhythm. No ceremony,
+    no network calls, no new state, no change to stages 8-11. It asks
+    the user nothing.
+    """
+    report["current_stage"] = "Stage 12 — Done, and what happens next"
+    stage12 = report["stage12"]
+    stage12["status"] = "in progress"
+
+    def stop12(detail: str, code: int = 1) -> int:
+        stage12["status"] = "stopped"
+        stage12["detail"] = detail
+        return stop("Stage 12 — Done, and what happens next", detail, code)
+
+    _setup_progress_start(12, "Done, and what happens next")
+    print("\nStage 12 — Done, and what happens next")
+    # Guard: stage 12 must never print a summary with a missing txid.
+    # (Reachable only if called directly / wired wrongly — _setup_run
+    # only calls it after stage 11 is complete.)
+    stage11 = report.get("stage11") or {}
+    if stage11.get("status") != "complete" or not stage11.get("txid"):
+        return stop12("Stage 11 did not complete; nothing to summarise")
+    stage8 = report.get("stage8") or {}
+    stage9 = report.get("stage9") or {}
+    stage10 = report.get("stage10") or {}
+    key_id = stage8.get("key_id") or "not recorded"
+    anchor_address = (
+        stage9.get("anchor_address") or stage10.get("funding_address")
+    )
+    network = stage11.get("network") or stage10.get("network")
+    journal8 = stage8.get("journal") or {}
+    journal_path = stage11.get("journal") or journal8.get("path")
+    private_mode = stage8.get("private_mode")
+    private_mode_text = (
+        f"{private_mode:04o}" if isinstance(private_mode, int) else "unknown"
+    )
+    print("\nSetup complete. Your real setup is anchored.")
+    print(f"\nReal key ID: {key_id}")
+    print(f"  Private key: {_STAGE8_PRIVATE_KEY} (mode {private_mode_text})")
+    print(f"  Public key: {_STAGE8_PUBLIC_KEY}")
+    print(f"  Signed manifest: {_STAGE8_SIGNED_MANIFEST}")
+    print(f"Anchor address: {anchor_address or 'not recorded'} ({network})")
+    print(f"  Signer config: {_STAGE9_SIGNER_CONFIG}")
+    print(f"First anchor: {stage11['txid']}")
+    print(f"  Explorer: {stage11.get('explorer_url')}")
+    print(f"  Journal: {journal_path} (end_seq {stage11.get('end_seq')})")
+    print("Where things live:")
+    print(
+        f"  Keys: {_STAGE8_PRIVATE_KEY}, {_STAGE8_PUBLIC_KEY}, "
+        f"{_STAGE9_SIGNER_CONFIG}"
+    )
+    print(
+        f"  State: {_STAGE8_SIGNED_MANIFEST}, {_STAGE11_ANCHOR_RECORD}"
+    )
+    print(f"  Journal: {journal_path}")
+    print("\nWhat happens next:")
+    print("- Launch through SealRun as usual; the journal keeps recording.")
+    print(
+        "- Anchor again whenever you want the journal head pinned "
+        "with `sealrun anchor`."
+    )
+    print(
+        "- Re-seal when the model or config changes, then anchor the "
+        "new head."
+    )
+    print(
+        "- Manual equivalents of everything the wizard just did: "
+        "docs/using-sealrun.md"
+    )
+    stage12["status"] = "complete"
+    stage12["detail"] = "summary shown; ongoing rhythm explained"
+    _setup_progress_done(
+        12,
+        "Done, and what happens next",
+        "setup complete, first anchor on chain",
+    )
+    return 0
+
+
 def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None) -> int:
     # A `~/...` key path arrives unexpanded: argparse's `type=Path` does
     # not expand `~`, so without this the wizard would treat it as a
@@ -4193,7 +4285,13 @@ def _setup_run(args, report, *, on_verified: Callable[[dict], int] | None = None
     if report["stage10"]["status"] != "complete":
         # Stage 10 did not complete: Stage 11 does not run.
         return 0
-    return _setup_stage11(report, stop)
+    stage11_result = _setup_stage11(report, stop)
+    if stage11_result != 0:
+        return stage11_result
+    if report["stage11"]["status"] != "complete":
+        # Stage 11 did not complete: Stage 12 does not run.
+        return 0
+    return _setup_stage12(report, stop)
 
 
 def _setup(
@@ -4289,6 +4387,10 @@ def _setup(
             "explorer_url": None,
             "journal": None,
         },
+        "stage12": {
+            "status": "not run",
+            "detail": "setup stopped before Stage 12",
+        },
         "journal": {"path": None, "status": "not created"},
     }
     try:
@@ -4335,6 +4437,10 @@ def _setup(
             if report["stage11"]["status"] == "in progress":
                 report["stage11"]["status"] = "stopped"
                 report["stage11"]["detail"] = detail
+        elif report["current_stage"] == "Stage 12 — Done, and what happens next":
+            if report["stage12"]["status"] == "in progress":
+                report["stage12"]["status"] = "stopped"
+                report["stage12"]["detail"] = detail
         elif report["current_stage"] == "Stage 5 — manual signing":
             report["signing"]["detail"] = (
                 f"failed ({detail}); the wizard did not sign"

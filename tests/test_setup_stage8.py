@@ -95,8 +95,15 @@ def _set_stage8_responses(
     is covered end to end in tests/test_setup_stage11.py, whose
     helper restores the real ``cli._setup_stage11`` after calling
     this one and drives it with a valid journal plus a fake WoC.
+    Stage 12 is stubbed the same way, as redundant belt-and-braces:
+    with Stage 11 stubbed the wizard chain returns before stage 12
+    is ever called, so the real stage 12 could never run or print
+    in these files even without the stub. Stage 12 is covered end
+    to end in tests/test_setup_stage12.py, whose helper restores the
+    real ``cli._setup_stage11`` and ``cli._setup_stage12``.
     """
     monkeypatch.setattr(cli, "_setup_stage11", lambda report, stop: 0)
+    monkeypatch.setattr(cli, "_setup_stage12", lambda report, stop: 0)
     answers = iter(responses)
     sign_count = {"n": 0}
     type_back_queue = list(type_back) if isinstance(type_back, list) else None

@@ -354,7 +354,7 @@ def test_stage11_first_anchor_completes(tmp_path, monkeypatch, capsys):
     txid = detail["txid"]
     assert len(txid) == 64 and all(c in "0123456789abcdef" for c in txid)
     assert detail["head_hash"] == events[1]["event_hash"]
-    assert detail["explorer_url"] == f"https://test.whatsonchain.com/tx/{txid}"
+    assert detail["explorer_url"] == f"https://woc-ttn.bsvblockchain.tech/tx/{txid}"
     records = _store_records(tmp_path)
     assert len(records) == 1
     assert records[0]["status"] == "broadcast"
@@ -363,7 +363,7 @@ def test_stage11_first_anchor_completes(tmp_path, monkeypatch, capsys):
     assert records[0]["head_hash"] == detail["head_hash"]
     assert records[0]["prev_txid"] == "0" * 64
     assert f"Anchored: {txid}" in output
-    assert f"Explorer: https://test.whatsonchain.com/tx/{txid}" in output
+    assert f"Explorer: https://woc-ttn.bsvblockchain.tech/tx/{txid}" in output
     assert f"Anchoring: ANCHORED — txid {txid}" in output
     assert "Anchor again later with `sealrun anchor`" in output
     assert any(
@@ -880,7 +880,7 @@ def test_stage11_report_line_names_txid(tmp_path, monkeypatch, capsys):
     txid = _anchor_detail(tmp_path)["txid"]
     assert "Self-check report: COMPLETE" in output
     assert f"Anchoring: ANCHORED — txid {txid} (testnet); explorer " in output
-    assert f"https://test.whatsonchain.com/tx/{txid}" in output
+    assert f"https://woc-ttn.bsvblockchain.tech/tx/{txid}" in output
     assert f"journal {tmp_path / 'journal.jsonl'} end_seq 2" in output
 
     # A run stopped before Stage 11 keeps the "stops before

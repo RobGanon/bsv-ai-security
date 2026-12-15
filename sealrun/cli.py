@@ -2636,12 +2636,15 @@ def _setup_stage9(report: dict, stop) -> int:
 
 
 def _stage10_explorer_url(network: str, address: str) -> str:
-    """Whatsonchain explorer link for an address (B10): the balance
-    endpoint has been observed failing for no-history addresses while
-    the explorer still answers, so a dead lookup points the user
-    out-of-band instead of leaving them looping."""
+    """Teratestnet explorer link for an address (B10): the balance
+    endpoint has been observed failing for all addresses while the
+    explorer still answers, so a dead lookup points the user
+    out-of-band instead of leaving them looping. The explorer's own
+    balance display reads 0 for every address while the TTN address
+    index is down (observed 2026-12-15) — the faucet payout txid,
+    pasted at the next prompt, is the verification that counts."""
     base = (
-        "https://test.whatsonchain.com"
+        "https://woc-ttn.bsvblockchain.tech"
         if network == "testnet"
         else "https://whatsonchain.com"
     )
@@ -2685,11 +2688,14 @@ def _stage10_confirm_funding_out_of_band(
 
     Used only when the chain balance lookup did not answer: prints
     the Teratestnet explorer link, asks the user to verify the
-    funding there, and proceeds only on their explicit yes. The
-    funding txid is optional — pasted from the explorer if the user
-    has it (it must look like a txid, 64 hex characters, or it is
-    not recorded) — and is informational only: Stage 11 re-derives
-    the funding UTXO from the chain and never trusts it.
+    funding from the faucet payout txid — the explorer's balance
+    display reads 0 for every address while the TTN address index
+    is down (observed 2026-12-15), so the explorer page alone
+    cannot confirm it — and proceeds only on their explicit yes.
+    The funding txid is optional — pasted from the faucet claim if
+    the user has it (it must look like a txid, 64 hex characters,
+    or it is not recorded) — and is informational only: Stage 11
+    re-derives the funding UTXO from the chain and never trusts it.
 
     Returns None when funding was confirmed and recorded (the caller
     proceeds), or a stop detail otherwise: no confirmation, a closed
@@ -2699,7 +2705,10 @@ def _stage10_confirm_funding_out_of_band(
     print(
         "Open the Teratestnet explorer link above and check that at "
         f"least {_STAGE10_MIN_BALANCE_SATS} sats are funded at "
-        f"{funding_address}."
+        f"{funding_address}. The explorer's balance display reads 0 "
+        "for every address while the Teratestnet address index is "
+        "down, so confirm from the faucet payout instead — the txid "
+        "the faucet showed when you claimed."
     )
     try:
         confirmed = input(
@@ -2829,8 +2838,10 @@ def _setup_stage10(report: dict, stop) -> int:
         )
         if balance is None:
             print(
-                "Check the address in the Teratestnet explorer to "
-                "confirm funding out-of-band: "
+                "Check the address in the Teratestnet explorer — "
+                "its balance display is unreadable while the "
+                "address index is down, so confirm from the faucet "
+                "payout txid: "
                 f"{_stage10_explorer_url(record['network'], record['funding_address'])}"
             )
             return stop10(
@@ -3004,13 +3015,17 @@ def _setup_stage10(report: dict, stop) -> int:
                 "answer. The funds may or may not be there — the wizard "
                 "does not guess."
             )
-            # The WoC balance endpoint has been observed failing for
-            # addresses with no history (HTTP 500), while the explorer
-            # still answers: point the user there so they can confirm
-            # funding out-of-band instead of looping on a dead lookup.
+            # The WoC-TTN balance endpoint has been observed failing
+            # for all addresses (HTTP 500), and the explorer's own
+            # balance display reads 0 for every address while the
+            # index is down — so the link points the user at the
+            # explorer for the txid, and the faucet payout txid is
+            # the verification that counts.
             print(
-                "Check the address in the Teratestnet explorer to "
-                "confirm funding out-of-band: "
+                "Check the address in the Teratestnet explorer — "
+                "its balance display is unreadable while the "
+                "address index is down, so confirm from the faucet "
+                "payout txid: "
                 f"{_stage10_explorer_url(network, funding_address)}"
             )
             stage10["balance_sats"] = None
@@ -3117,8 +3132,10 @@ def _setup_stage10(report: dict, stop) -> int:
 
 
 def _stage11_explorer_url(txid: str) -> str:
-    """Whatsonchain explorer link for an anchor tx (decision D4)."""
-    return f"https://test.whatsonchain.com/tx/{txid}"
+    """Teratestnet explorer link for an anchor tx (decision D4).
+    Testnet only: the anchor flow never builds a mainnet tx, so the
+    Teratestnet explorer is the only correct link here."""
+    return f"https://woc-ttn.bsvblockchain.tech/tx/{txid}"
 
 
 def _run_anchor_flow(

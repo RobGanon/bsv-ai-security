@@ -141,14 +141,14 @@ def test_anchor_command_first_anchor(tmp_path, monkeypatch, capsys):
     assert detail["release_seq"] == 0
     assert detail["network"] == "testnet"
     txid = detail["txid"]
-    assert detail["explorer_url"] == f"https://test.whatsonchain.com/tx/{txid}"
+    assert detail["explorer_url"] == f"https://woc-ttn.bsvblockchain.tech/tx/{txid}"
     records = _cmd_store_records(tmp_path)
     assert len(records) == 1
     assert records[0]["status"] == "broadcast"
     assert records[0]["txid"] == txid
     assert records[0]["tx_hex"]
     assert f"Anchored: {txid}" in output
-    assert f"Explorer: https://test.whatsonchain.com/tx/{txid}" in output
+    assert f"Explorer: https://woc-ttn.bsvblockchain.tech/tx/{txid}" in output
     assert any(
         method == "POST" and url.endswith("/tx/raw")
         for method, url in ctx["woc_calls"]

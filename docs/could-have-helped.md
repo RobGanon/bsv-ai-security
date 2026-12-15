@@ -4,7 +4,21 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and a tamper-evident, hash-chained record of *what the agent actually did in text*. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14).
+
+---
+
+## 24. A critical path traversal in an MCP server let a coding agent's own tools read and write any file
+
+**Date:** Dec 14, 2026 (CVE published; fix released Dec 12; proof of concept public since Nov 12)
+
+**What happened:** CVE-2026-150804 (GHSA-gpgh-gj6x-w5cg) is a critical path traversal (CWE-22, CVSS 9.9) in the MCP server of open-gsd's gsd-core, a coding-agent workflow tool. Its tools `gsd_read_state` and `gsd_write_state` take a caller-supplied path argument, described as an absolute path under the project's `.planning/` directory — but nothing enforced that, and the path reached `fs.readFileSync` / `fs.writeFileSync` unchanged. An absolute path, a `..` segment, or a symlink let the caller read any file the server process could reach, and create or overwrite any of them. The tools take model-chosen path arguments, so a prompt-injected agent could be steered into reading or writing files outside `.planning/` through its own legitimate tool. The flaw was present in versions 1.7.0 through 1.24.0; the fix landed in 1.25.0, published Dec 12, 2026 (PR #7050). A proof of concept has been public in the project's issue tracker (#6146) since Nov 12. No exploitation in the wild has been confirmed — it is not in CISA's Known Exploited Vulnerabilities catalog — though some aggregators have misread the CVE record's "exploit has been released to the public" (a public proof of concept) as confirmed exploitation.
+
+**Source:** GitHub Advisory Database — https://github.com/advisories/GHSA-gpgh-gj6x-w5cg
+
+**How SealRun helps:** This is the stale-version case with a prompt-injection twist. The fix exists in 1.25.0, but any pre-fix copy still running fails launch verification against a manifest sealed with the fixed build. And the journal records exactly which paths the agent's tools actually read and wrote — so a `..` escape the agent was talked into is provable from the record instead of invisible inside a "read state" call.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable gsd-mcp-server is faithfully launched — SealRun proves which build ran, it doesn't confine its paths. It also can't stop a verified agent from being talked into a bad path argument at runtime; that is the tool's own validation job.
 
 ---
 
@@ -36,7 +50,6 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-
 ## 22. TrojanPony: fake "improved" agent skills ship a Windows trojan past passing audits
 
 **Date:** Nov 26, 2026 (AIR Security disclosure; StepSecurity follow-up Dec 2; detection guide Dec 8)
@@ -50,7 +63,6 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 **What it would NOT have caught:** A fake skill sealed as-is — SealRun proves the build is the one you sealed, not that it is safe. Skills whose payload runs at install time, before any sealed launch, are also outside the gate.
 
 ---
-
 
 ## 20. Fake Anthropic SDK packages on PyPI shadow the real one and steal credentials on import
 
@@ -155,6 +167,8 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 **Date:** Dec 10, 2026
 
 **What happened:** Version 0.18.1 of `zotero-mcp-server`, a community MCP server connecting AI assistants to a Zotero research library, was published to PyPI at 17:06 UTC carrying a malware dropper. The malicious commits were pushed directly under the maintainer's account and built by the project's unmodified release workflow, so the wheel carries a valid PyPI provenance attestation. Any `zotero-mcp` command — including the `serve` command MCP clients such as Claude Desktop and Cursor start automatically — downloads and launches a native payload on macOS and Windows (on macOS it pipes a server response straight into `osascript`, giving arbitrary AppleScript execution as the logged-in user). The dropper deliberately skips CI test runs and machines without a Zotero config, so the release workflow's tests all passed. A follow-up release, 0.18.2, pushed at 21:04 UTC on top of the compromised branch, still contains the same dropper; PyPI rejected its upload, but the GitHub release and rebuilt Docker images are still live. PyPI has since removed 0.18.1; 0.18.0 is the last clean version. How the attacker pushed as the maintainer is not established; the maintainer runs an AI "maintainer agent" that posts on the account's behalf, which StepSecurity flags as a lead, not an established entry point.
+
+**Update, Dec 14:** the maintainer confirmed the release was pushed from his account without his knowledge and that its credentials were stolen; tags v0.18.1 and v0.18.2 were deleted and main was cleaned (commit 9c67ea9). The maintainer says the `latest` and `main` GHCR images were rebuilt from clean code, while the numbered 0.18.x tags still pointed at the malicious builds when checked Dec 14.
 
 **Source:** StepSecurity — https://www.stepsecurity.io/blog/zotero-mcp-server-pypi-compromised
 
@@ -334,10 +348,10 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all twenty-three
+## The pattern across all twenty-four
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
+- **Stale or wrong version running (4, 5, 19, 23, 24):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
 - **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16):** SealRun does not stop the trick — but the journal proves what happened, and the manifest rules out a swapped launch.
 - **Agents acting beyond their brief (2, 8, 9, 11, 18):** the agent does something nobody authorised, faster than a human can watch. The journal is the record; without it, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the action journal is the only layer that still holds. SealRun journals actions, not thoughts — and that is its honest scope.

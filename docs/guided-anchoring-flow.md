@@ -133,8 +133,14 @@ When mainnet signing lands, the mainnet branch returns with its
 confirmation screen and suggested funding (10,000 sats, ~20 anchors).
 Note for live testing: WoC-TTN's confirmed/balance endpoint returned
 HTTP 500 for an address with no history on 2026-12-13, in line with
-its known-broken address index — if the lookup stays unavailable on
-TTN, the stage cannot complete there until the endpoint answers.
+its known-broken address index — and by 2026-12-15 it 500s for all
+addresses, including ones with certain history, while the
+Teratestnet explorer's own balance display reads 0 for every
+address. The stage can still complete there: when the lookup does
+not answer, the funding wait offers an out-of-band confirmation
+([o]), and the user confirms from the faucet payout txid — the
+explorer page alone cannot confirm the funding while the index is
+down.
 
 ### Stage 11 — First anchor (ceremony)
 
@@ -158,7 +164,7 @@ broadcast with `Publisher.broadcast_signed`, and recorded as an
 `anchor_broadcast` journal event (txid, head hash, sequence range,
 release sequence, network, explorer link) appended after broadcast
 only — plus the `state/anchors.json` record the broadcast itself
-writes. The explorer link is `https://test.whatsonchain.com/tx/{txid}`
+writes. The explorer link is `https://woc-ttn.bsvblockchain.tech/tx/{txid}`
 on testnet. A head that is already anchored reports the existing
 txid and builds nothing. Testnet only: mainnet stops before any tx
 is built ("mainnet signing is not enabled in this build: the signer

@@ -326,7 +326,7 @@ def test_stage10_unknown_balance_is_not_zero(tmp_path, monkeypatch, capsys):
     assert "does not guess" in output.out
     # B10: the failure message points at the explorer so the user can
     # confirm funding out-of-band instead of looping on a dead lookup.
-    assert "test.whatsonchain.com/address/" in output.out
+    assert "woc-ttn.bsvblockchain.tech/address/" in output.out
     assert "Funded:" not in output.out
     assert "Stage 10: STOPPED" in output.out
     assert "funded: no; balance: unknown" in output.out
@@ -392,7 +392,11 @@ def test_stage10_lookup_failure_out_of_band_confirms_with_txid(
     # harness (input is monkeypatched); the helper's printed
     # instruction is what shows the out-of-band path ran.
     assert "Open the Teratestnet explorer link above" in output
-    assert "test.whatsonchain.com/address/" in output
+    assert "woc-ttn.bsvblockchain.tech/address/" in output
+    # The instruction names the faucet payout as the verification
+    # path: the explorer's balance display is unreadable while the
+    # TTN address index is down (observed 2026-12-15).
+    assert "faucet payout" in output
     assert "Funded:" not in output
     assert "Stage 10: COMPLETE" in output
     assert (
@@ -635,7 +639,7 @@ def test_stage10_resume_funded_rechecks_balance(tmp_path, monkeypatch, capsys):
     assert "could not be re-checked" in output.err
     # B10 on the resume path too: the dead lookup still points at
     # the explorer so the user can confirm funding out-of-band.
-    assert "test.whatsonchain.com/address/" in output.out
+    assert "woc-ttn.bsvblockchain.tech/address/" in output.out
     assert "Stage 10: STOPPED" in output.out
 
 

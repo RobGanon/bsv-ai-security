@@ -167,7 +167,7 @@ def test_stage12_full_wizard_run_shows_summary(tmp_path, monkeypatch, capsys):
     assert f"Real key ID: {key_id}" in output
     assert f"Anchor address: {anchor_address} (testnet)" in output
     assert f"First anchor: {txid}" in output
-    assert f"Explorer: https://test.whatsonchain.com/tx/{txid}" in output
+    assert f"Explorer: https://woc-ttn.bsvblockchain.tech/tx/{txid}" in output
     assert f"Journal: {tmp_path / 'journal.jsonl'} (end_seq 2)" in output
     assert "keys/real-private.wif" in output
     assert "keys/real-public.pub" in output

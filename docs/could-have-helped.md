@@ -4,10 +4,23 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and a tamper-evident, hash-chained record of *what the agent actually did in text*. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15).
 
 ---
 
+## 25. A DNS-rebound web page could make an AI agent tool run any command through its MCP test endpoint
+
+**Date:** Dec 14, 2026 (CVE published Dec 14; issue disclosed Dec 12)
+
+**What happened:** CVE-2026-151902 (CVSS 7.5) is an authentication bypass in CountBot, an AI agent tool with an MCP client, through version 1.1.0. In its default single-user mode, CountBot's `RemoteAuthMiddleware` treats any request from a loopback address as a local administrator — no password, and no check of the Host or Origin header. A web page whose domain is DNS-rebound to 127.0.0.1 can POST a stdio MCP server configuration to `/api/mcp/test`, and CountBot spawns the attacker-chosen command with the user's privileges. The only guard is a substring blocklist in `McpConfigValidator`, which `python3 -c` slips past. Researcher Dilanka Kaushal Hewage demonstrated the full drive-by in Firefox: the page's POST returned 200 and the payload ran. Anyone who gets a CountBot user to open a web page while CountBot runs gets code execution as that user — with access to the configured LLM provider keys, chat history, and workspace files. Fix commits 2ef3dac and 26e680d require a loopback Host header and validate Origin; CVE feeds list 1.1.1 as the fixed version. No exploitation in the wild has been confirmed.
+
+**Source:** GitHub issue — https://github.com/countbot-ai/CountBot/issues/158
+
+**How SealRun helps:** This is the MCP-config version of the supply-chain case. The manifest hashes the exact MCP server configuration the agent launches with — an attacker-chosen stdio server swapped in for the sealed one fails launch verification instead of running. And the journal records which MCP server actually ran and what it did, so a command the agent was talked into spawning is provable from the record instead of invisible inside a "test server" call.
+
+**What it would NOT have caught:** The bypass itself. The attack reaches CountBot's local API while it is already running — SealRun's launch gate doesn't police a running service, and a config changed after launch isn't caught by the launch check. A sealed-but-vulnerable CountBot is faithfully launched; SealRun proves which build ran, it doesn't fix the middleware.
+
+---
 ## 24. A critical path traversal in an MCP server let a coding agent's own tools read and write any file
 
 **Date:** Dec 14, 2026 (CVE published; fix released Dec 12; proof of concept public since Nov 12)
@@ -348,10 +361,10 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all twenty-four
+## The pattern across all twenty-five
 
-- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
+- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
 - **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16):** SealRun does not stop the trick — but the journal proves what happened, and the manifest rules out a swapped launch.
 - **Agents acting beyond their brief (2, 8, 9, 11, 18):** the agent does something nobody authorised, faster than a human can watch. The journal is the record; without it, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the action journal is the only layer that still holds. SealRun journals actions, not thoughts — and that is its honest scope.

@@ -259,7 +259,8 @@ def _load_execveat():
 _EXECVEAT = _load_execveat()
 
 # F_SEAL_* values (linux/memfd.h). The fallbacks let the module import on
-# platforms whose fcntl lacks them; ``_seal_fd`` refuses at call time.
+# platforms whose fcntl lacks them; ``_seal_fd`` refuses at call time
+# only when the fcntl module itself is missing.
 # F_SEAL_SEAL is 0x0001 (not 0x1000); the fallback is part of the §5.3
 # memfd requirement.
 def _seal_bits() -> int:
@@ -322,7 +323,7 @@ def _seal_fd(src_fd: int, *, expected_sha256: str | None = None,
     """
     if not hasattr(os, "memfd_create") or not hasattr(os, "MFD_ALLOW_SEALING"):
         raise VerificationError("sealing requires memfd_create (Linux)")
-    if fcntl is None or not hasattr(fcntl, "F_ADD_SEALS"):
+    if fcntl is None:
         raise VerificationError("sealing requires fcntl.F_ADD_SEALS (Linux)")
     try:
         os.lseek(src_fd, 0, os.SEEK_SET)
@@ -363,7 +364,12 @@ def _seal_fd(src_fd: int, *, expected_sha256: str | None = None,
         # The copy is made before sealing, so the mode change is not
         # blocked by the seals applied below.
         os.fchmod(mem_fd, stat.S_IMODE(os.fstat(src_fd).st_mode))
-        fcntl.fcntl(mem_fd, fcntl.F_ADD_SEALS, _SEAL_BITS)
+        # F_ADD_SEALS is a stable Linux ABI value (1033, linux/fcntl.h).
+        # Resolve it at call time so interpreters whose fcntl module was
+        # built without the constant (e.g. some mise/pyenv builds) still
+        # seal instead of refusing; the fcntl() call itself still fails
+        # loudly if the kernel cannot seal.
+        fcntl.fcntl(mem_fd, getattr(fcntl, "F_ADD_SEALS", 1033), _SEAL_BITS)
         os.lseek(mem_fd, 0, os.SEEK_SET)
         return mem_fd
     except VerificationError:

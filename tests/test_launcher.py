@@ -389,6 +389,30 @@ def test_seal_fd_copies_and_freezes(tmp_path):
         os.close(sealed)
 
 
+def test_seal_fd_without_f_add_seals_constant(tmp_path, monkeypatch):
+    """A Python whose fcntl module was built without F_ADD_SEALS (some
+    mise/pyenv builds) must still seal: F_ADD_SEALS is a stable Linux
+    ABI value, so _seal_fd falls back to 1033 instead of refusing.
+    Regression: the setup wizard's Stage 7 first launch failed on such
+    an interpreter with "sealing requires fcntl.F_ADD_SEALS (Linux)"."""
+    import fcntl
+
+    monkeypatch.delattr(fcntl, "F_ADD_SEALS", raising=False)
+    src = tmp_path / "src.bin"
+    src.write_bytes(b"frozen-bytes")
+    src_fd = os.open(src, os.O_RDONLY)
+    try:
+        sealed = _seal_fd(src_fd)
+    finally:
+        os.close(src_fd)
+    try:
+        assert _read_fd(sealed) == b"frozen-bytes"
+        with pytest.raises(OSError):
+            os.write(sealed, b"x")
+    finally:
+        os.close(sealed)
+
+
 def test_seal_fd_closes_memfd_on_read_failure(tmp_path):
     src = tmp_path / "src.bin"
     src.write_bytes(b"x")

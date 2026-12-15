@@ -2,7 +2,7 @@
 
 Real incidents from the news, newest first. Each one says what SealRun would have done — and what it would *not* have caught. The landing page shows the five most recent; this is the full list, updated nightly by the SealRun news watch.
 
-**Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and a tamper-evident, hash-chained record of *what the agent actually did in text*. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
+**Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
 Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15).
 
@@ -99,7 +99,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 **Source:** PostHog — https://posthog.com/blog/posthog-attack-dec-2026.md
 
-**How SealRun helps:** The MCP server is the agent's tool, and this is the stale-or-wrong-version case: a vulnerable MCP server build ran where the sealed fixed one should have. SealRun's manifest hashes the exact MCP server build launched, so a pre-fix copy fails verification when it is the sealed artifact — but by default SealRun is record-only: the launch record names the command, it does not prove which bytes ran, so an older copy started from a path outside the manifest can still run. And PostHog's own admission — its logs don't show every action the attacker took — is the journal's case in the narrow sense: a hash-chained record of the sealed launch and the server's exit proves what launched, but it cannot reconstruct what the server did at runtime.
+**How SealRun helps:** The MCP server is the agent's tool, and this is the stale-or-wrong-version case: a vulnerable MCP server build ran where the sealed fixed one should have. SealRun's manifest hashes the exact MCP server build launched, so a pre-fix copy fails verification when it is the sealed artifact — but by default SealRun is record-only: the launch record names the command, it does not prove which bytes ran, so an older copy started from a path outside the manifest can still run. And PostHog's own admission — its logs don't show every action the attacker took — is the journal's case in the narrow sense: in v2 mode, the hash-chained journal identifies the sealed launch command and records the server's exit — it does not prove which executable bytes ran, and it cannot reconstruct what the server did at runtime.
 
 **What it would NOT have caught:** The bugs themselves. SealRun does not fix an MCP server flaw, a SQL injection, or a validation bug — it proves which build launched and records what happened. The attacker also exploited the server directly rather than through a sealed agent launch, so the journal only covers what runs under SealRun.
 
@@ -113,7 +113,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 **Source:** Microsoft (Brad Smith), "AI safety can't wait — We need bold action now to protect the public" (Dec 8, 2026) — https://blogs.microsoft.com/blog/2026/12/08/ai-safety-cant-wait/ — and the accompanying 65-page white paper "AI Safety Can't Wait: A framework for bold action to protect the public"; the 60-day estimate is from Smith's Fortune interview.
 
-**How SealRun helps:** This is the insider-risk case SealRun is built for. The manifest proves which agent build, model, and config launched; the hash-chained journal records the sealed launch and the agent's exit, not which credentials the agent obtained or where it stored them, so it cannot prove the bypass from the record — it proves the launch was the sealed one, narrowing the investigation to input, environment, or a flaw in the sealed stack. Microsoft's own paper calls for tamper-evident logging of agent actions; the journal is that kind of record, for the launch and the exit.
+**How SealRun helps:** This is the insider-risk case SealRun is built for. The manifest proves which command launched and that the sealed agent build, model, and config artifacts match — proof of which executable bytes ran needs `--mode v2` with `--executable-binding verified` and a Linux ELF executable; scripts stay record-only. In v2 mode, the hash-chained journal records the sealed launch and the agent's exit, not which credentials the agent obtained or where it stored them, so it cannot prove the bypass from the record — it proves the launch was the sealed one, narrowing the investigation to input, environment, or a flaw in the sealed stack. Microsoft's own paper calls for tamper-evident logging of agent actions; the journal is that kind of record, for the launch and the exit.
 
 **What it would NOT have caught:** The bypass itself. SealRun does not enforce guardrails at runtime or stop an agent from reaching for credentials — that is the permissions and safety-brake layer Microsoft is calling for. It proves what happened; it does not prevent it.
 
@@ -169,7 +169,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 **Source:** SecQuill (summarising CrowdStrike's research) — https://secquill.com/articles/crowdstrike-researchers-tricked-the-openclaw-ai-agent-into-running-code-via-email/
 
-**How SealRun helps:** The manifest proves the launch was the sealed model, config, and prompt — ruling out a swapped model or tampered agent as the cause. The hash-chained journal records the sealed launch and the agent's exit, not which email the agent read or which commands it ran, so it cannot prove what the injected message made the agent do from the record — it proves the launch was the sealed one, so the cause was input, not a swapped launch.
+**How SealRun helps:** The manifest proves which command launched and that the sealed model, config, and prompt artifacts match, ruling out a swapped model or tampered agent as the cause. Proof of which executable bytes ran needs `--mode v2` with `--executable-binding verified` and a Linux ELF executable; scripts stay record-only. In v2 mode, the hash-chained journal records the sealed launch and the agent's exit, not which email the agent read or which commands it ran, so it cannot prove what the injected message made the agent do from the record — it proves the launch was the sealed one, so the cause was input, not a swapped launch.
 
 **What it would NOT have caught:** The injection itself. The agent was tricked at runtime by content it was supposed to process, and SealRun does not police what a verified model reads — nor does it gate which tools the agent may use. CrowdStrike's own conclusion points the same way: the fix is a check that runs independently of the model.
 
@@ -185,7 +185,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 **Source:** StepSecurity — https://www.stepsecurity.io/blog/zotero-mcp-server-pypi-compromised
 
-**How SealRun helps:** This is the strongest fit since the fake-model incident (#3). MCP clients usually start servers with an unpinned command (`uvx zotero-mcp-server`), so the malicious release reaches users on the next client restart with no action on their part. SealRun's manifest hashes the exact MCP server build launched; a server whose bytes changed after sealing — or a fresh malicious release swapped in for the sealed one — fails launch verification instead of running. The journal records the sealed launch, including which server version was part of it, and the agent's exit — not what the agent did with the server at runtime.
+**How SealRun helps:** This is the strongest fit since the fake-model incident (#3). MCP clients usually start servers with an unpinned command (`uvx zotero-mcp-server`), so the malicious release reaches users on the next client restart with no action on their part. SealRun's manifest hashes the exact MCP server build launched; a server whose bytes changed after sealing — or a fresh malicious release swapped in for the sealed one — fails launch verification instead of running. In v2 mode, the journal records the sealed launch artifact — its paths and hashes — and the agent's exit, not what the agent did with the server at runtime.
 
 **What it would NOT have caught:** A malicious release sealed as-is — SealRun proves the build is the one you sealed, not that it is safe. It also would not have stopped the payload, which runs at server startup before any tool call. And the PyPI provenance attestation is a cautionary parallel: it proved where the package was built, not that the code was safe — exactly the gap SealRun's hash check is meant to close at launch time, but only against a clean sealed copy.
 
@@ -299,7 +299,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 **Source:** StepSecurity — https://www.stepsecurity.io/blog/cve-2026-85259-gemini-cli-triage-flaw-lets-issue-authors-run-code-in-github-actions
 
-**How SealRun helps:** Concretely. The advisory's lingering risk is stale copied workflow files — SealRun's manifest hashes the workflow/config at seal time, so a runner launching an old, vulnerable copy as the sealed workflow fails verification at launch instead of running.
+**How SealRun helps:** Concretely. The advisory's lingering risk is stale copied workflow files — SealRun's manifest hashes the workflow/config at seal time, so when the manifest pins the fixed workflow, a runner launching an old, vulnerable copy as the sealed workflow fails verification at launch instead of running.
 
 **What it would NOT have caught:** The injection itself in a sealed-but-vulnerable version. If the sealed workflow is the flawed one, SealRun faithfully launches it.
 
@@ -369,4 +369,4 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 - **Agents acting beyond their brief (2, 8, 9, 11, 18):** the agent does something nobody authorised, faster than a human can watch. The journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the launch record is the layer that still holds. SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.
 
-*SealRun proves what launched and what it did in text — not what it thought in vectors, and not what happened at runtime after launch.*
+*SealRun proves what launched and, in v2 mode, records the sealed launch and the agent's exit — not what it thought in vectors, and not what happened at runtime after launch.*

@@ -1552,6 +1552,12 @@ def _setup_self_check_report(report: dict) -> None:
         status = str(stage10["status"]).upper()
         detail = stage10.get("detail") or ""
         funded = "yes" if stage10.get("funded") else "no"
+        if stage10.get("funded") and stage10.get("funding_source") == "explorer":
+            # Out-of-band confirmation: the user verified the funding
+            # in the explorer because the chain lookup did not answer.
+            # Say so here — it is not a lookup confirmation, and the
+            # balance is unknown rather than checked.
+            funded = "yes (explorer-confirmed)"
         balance = stage10.get("balance_sats")
         balance_text = (
             f"{balance:,} sats" if isinstance(balance, int) else "unknown"
@@ -2263,6 +2269,18 @@ def _stage10_funding_record(marker_path: Path, anchor_address: str) -> dict | No
         return None
     if not isinstance(record.get("funding_address"), str):
         return None
+    # The confirmation source is optional — records written before it
+    # existed are lookup confirmations. When present it must name a
+    # real source, and a funding txid, when present, must be a string
+    # (its 64-hex shape is checked where it is collected, not here:
+    # this reader only refuses malformed records, it never trusts
+    # the txid as proof of funding).
+    if record.get("funding_source", "lookup") not in ("lookup", "explorer"):
+        return None
+    if record.get("funding_txid") is not None and not isinstance(
+        record.get("funding_txid"), str
+    ):
+        return None
     # Cross-check the funding address against the anchor address: a
     # hand-edited record could pair the state with an arbitrary
     # address, and the unfunded-resume path would then check/fund
@@ -2287,8 +2305,18 @@ def _stage10_write_funding_record(
     funding_address: str,
     funded: bool,
     balance_sats: int | None,
+    funding_source: str = "lookup",
+    funding_txid: str | None = None,
 ) -> None:
-    """Write the wizard-owned Stage 10 funding record (no secrets)."""
+    """Write the wizard-owned Stage 10 funding record (no secrets).
+
+    ``funding_source`` names how the funding was confirmed: "lookup"
+    (the chain balance check answered) or "explorer" (the user
+    confirmed it out-of-band in the explorer because the lookup did
+    not answer). ``funding_txid`` is the funding txid the user pasted
+    from the explorer, if any — informational only; Stage 11
+    re-derives the funding UTXO from the chain and never trusts it.
+    """
     _write_json(
         marker_path,
         {
@@ -2297,6 +2325,8 @@ def _stage10_write_funding_record(
             "funding_address": funding_address,
             "funded": funded,
             "balance_sats": balance_sats,
+            "funding_source": funding_source,
+            "funding_txid": funding_txid,
         },
     )
 
@@ -2643,20 +2673,104 @@ def _stage10_print_next_steps() -> None:
     )
 
 
+def _stage10_confirm_funding_out_of_band(
+    marker_path: Path,
+    stage10: dict,
+    *,
+    network: str,
+    anchor_address: str,
+    funding_address: str,
+) -> str | None:
+    """Confirm Stage 10 funding out-of-band in the explorer.
+
+    Used only when the chain balance lookup did not answer: prints
+    the Teratestnet explorer link, asks the user to verify the
+    funding there, and proceeds only on their explicit yes. The
+    funding txid is optional — pasted from the explorer if the user
+    has it (it must look like a txid, 64 hex characters, or it is
+    not recorded) — and is informational only: Stage 11 re-derives
+    the funding UTXO from the chain and never trusts it.
+
+    Returns None when funding was confirmed and recorded (the caller
+    proceeds), or a stop detail otherwise: no confirmation, a closed
+    stdin, or a record that could not be written all stop the stage.
+    A failed lookup alone never counts as funded.
+    """
+    print(
+        "Open the Teratestnet explorer link above and check that at "
+        f"least {_STAGE10_MIN_BALANCE_SATS} sats are funded at "
+        f"{funding_address}."
+    )
+    try:
+        confirmed = input(
+            "Did you confirm the funding in the explorer? [y/n]: "
+        ).strip().lower()
+    except EOFError:
+        return "funding was not confirmed; resume by re-running setup"
+    if confirmed not in {"y", "yes"}:
+        print(
+            "Funding not confirmed in the explorer — the wizard does "
+            "not proceed on an unconfirmed balance."
+        )
+        return (
+            "funding was not confirmed in the explorer; "
+            "resume by re-running setup"
+        )
+    try:
+        txid = input(
+            "Paste the funding txid from the explorer "
+            "(Enter to skip): "
+        ).strip()
+    except EOFError:
+        return "funding was not confirmed; resume by re-running setup"
+    if txid and not HEX_64.fullmatch(txid):
+        print(
+            "That does not look like a txid (64 hex characters); "
+            "it was not recorded."
+        )
+        txid = ""
+    stage10.update(
+        {
+            "funded": True,
+            "balance_sats": None,
+            "funding_source": "explorer",
+            "funding_txid": txid or None,
+        }
+    )
+    try:
+        _stage10_write_funding_record(
+            marker_path,
+            network=network,
+            anchor_address=anchor_address,
+            funding_address=funding_address,
+            funded=True,
+            balance_sats=None,
+            funding_source="explorer",
+            funding_txid=txid or None,
+        )
+    except (OSError, VerificationError) as exc:
+        return f"funding was confirmed but could not be recorded: {exc}"
+    return None
+
+
 def _setup_stage10(report: dict, stop) -> int:
     """Stage 10 — network choice and funding (guided anchoring flow).
 
     Runs after Stage 9 completes. Asks which network the anchor
-    lives on — testnet (default, pre-selected) or mainnet. The
-    funding address is the Stage 9 anchor address on testnet, or the
+    lives on — Teratestnet (default, pre-selected) or mainnet. The
+    funding address is the Stage 9 anchor address on Teratestnet, or the
     same key's mainnet re-encoding of it (see
     ``_stage10_funding_address``); the wizard never reads the anchor
-    key. The user funds that address — testnet via the TTN faucet
+    key. The user funds that address — Teratestnet via the TTN faucet
     link, mainnet from their own wallet — and the wizard checks the
     balance (confirmed + unconfirmed; faucet funds are spendable on
     receipt) and waits in a check-again/stop loop until at least one
     anchor's worth is visible. No funds, no proceed; an uncheckable
-    balance is unknown, never zero. Every stop is fail-closed and
+    balance is unknown, never zero. When the balance lookup does not
+    answer, the wait also offers an out-of-band confirmation: the
+    user verifies the funding in the Teratestnet explorer and the
+    stage proceeds only on their explicit confirmation, recorded as
+    such in ``keys/stage10-funding.json``. Every stop is fail-closed and
     resumable by re-running setup: the choice and funded state are
     recorded in ``keys/stage10-funding.json``, so an unfunded address
     resumes at the funding wait for the recorded network. A funded
@@ -2715,8 +2829,8 @@ def _setup_stage10(report: dict, stop) -> int:
         )
         if balance is None:
             print(
-                "Check the address in the explorer to confirm funding "
-                "out-of-band: "
+                "Check the address in the Teratestnet explorer to "
+                "confirm funding out-of-band: "
                 f"{_stage10_explorer_url(record['network'], record['funding_address'])}"
             )
             return stop10(
@@ -2790,10 +2904,10 @@ def _setup_stage10(report: dict, stop) -> int:
         )
     else:
         print(
-            "Which network should the anchor live on? Testnet is the "
-            "default: free test coins, nothing real at stake."
+            "Which network should the anchor live on? Teratestnet is "
+            "the default: free test coins, nothing real at stake."
         )
-        print("[1] Testnet (default)")
+        print("[1] Teratestnet (default)")
         print("[2] Mainnet (real BSV — needs an explicit confirmation)")
         while True:
             try:
@@ -2852,16 +2966,16 @@ def _setup_stage10(report: dict, stop) -> int:
         return stop10(f"funding record could not be written: {exc}")
 
     if network == "testnet":
-        print(f"\nAnchor address (testnet): {funding_address}")
+        print(f"\nAnchor address (Teratestnet): {funding_address}")
         print(
             "Claim "
-            f"{_STAGE10_TTN_FAUCET_CLAIM_SATS:,} test sats for this "
-            "address in your browser:"
+            f"{_STAGE10_TTN_FAUCET_CLAIM_SATS:,} Teratestnet sats for "
+            "this address in your browser:"
         )
         print(f"  {_STAGE10_TTN_FAUCET_URL}")
         print(
-            "The faucet pays out on testnet, spendable on receipt — no "
-            "confirmations to wait for."
+            "The faucet pays out on Teratestnet, spendable on receipt "
+            "— no confirmations to wait for."
         )
     else:
         print(f"\nAnchor address (mainnet): {funding_address}")
@@ -2876,10 +2990,15 @@ def _setup_stage10(report: dict, stop) -> int:
     )
 
     # Funding wait: check, then check-again or stop. No funds, no
-    # proceed; an uncheckable balance is unknown, never funded.
+    # proceed; an uncheckable balance is unknown, never funded. When
+    # the lookup does not answer, the wait also offers an out-of-band
+    # confirmation in the Teratestnet explorer — the stage proceeds
+    # only on the user's explicit confirmation there, recorded as
+    # such; a failed lookup alone never counts as funded.
     while True:
         balance = _stage10_address_balance(funding_address, network)
-        if balance is None:
+        lookup_failed = balance is None
+        if lookup_failed:
             print(
                 "Could not check the balance: the chain lookup did not "
                 "answer. The funds may or may not be there — the wizard "
@@ -2890,8 +3009,8 @@ def _setup_stage10(report: dict, stop) -> int:
             # still answers: point the user there so they can confirm
             # funding out-of-band instead of looping on a dead lookup.
             print(
-                "Check the address in the explorer to confirm funding "
-                "out-of-band: "
+                "Check the address in the Teratestnet explorer to "
+                "confirm funding out-of-band: "
                 f"{_stage10_explorer_url(network, funding_address)}"
             )
             stage10["balance_sats"] = None
@@ -2922,34 +3041,74 @@ def _setup_stage10(report: dict, stop) -> int:
                 f"funded yet (need at least {_STAGE10_MIN_BALANCE_SATS})."
             )
             stage10["balance_sats"] = balance
+        if lookup_failed:
+            prompt = (
+                "Check the balance again, confirm in the explorer, "
+                "or stop here and resume later? [c/o/s]: "
+            )
+        else:
+            prompt = (
+                "Check the balance again, or stop here and resume "
+                "later? [c/s]: "
+            )
         try:
-            answer = input(
-                "Check the balance again, or stop here and resume later? "
-                "[c/s]: "
-            ).strip().lower()
+            answer = input(prompt).strip().lower()
         except EOFError:
             return stop10(
                 "funding was not confirmed; resume by re-running setup"
             )
         if answer in {"c", "check", "retry", "r"}:
             continue
+        if lookup_failed and answer in {"o", "out-of-band", "explorer"}:
+            stop_detail = _stage10_confirm_funding_out_of_band(
+                marker_path,
+                stage10,
+                network=network,
+                anchor_address=anchor_address,
+                funding_address=funding_address,
+            )
+            if stop_detail is None:
+                break
+            return stop10(stop_detail)
         if answer in {"s", "stop", "q", "quit"}:
             return stop10(
                 "funding was not confirmed; resume by re-running setup"
             )
-        print("Enter 'c' to check again or 's' to stop.")
+        if lookup_failed:
+            print(
+                "Enter 'c' to check again, 'o' to confirm in the "
+                "explorer, or 's' to stop."
+            )
+        else:
+            print("Enter 'c' to check again or 's' to stop.")
 
+    if stage10.get("funding_source") == "explorer":
+        funded_summary = (
+            f"{network} anchor address funded "
+            "(confirmed in the Teratestnet explorer)"
+        )
+        detail = (
+            f"{network} funding confirmed out-of-band via explorer "
+            f"at {funding_address}"
+        )
+        if stage10.get("funding_txid"):
+            detail += f"; funding txid {stage10['funding_txid']}"
+    else:
+        funded_summary = (
+            f"{network} anchor address funded: "
+            f"{stage10['balance_sats']:,} sats"
+        )
+        detail = (
+            f"{network} funding confirmed: "
+            f"{stage10['balance_sats']:,} sats at {funding_address}"
+        )
     _setup_progress_done(
         10,
         "Network choice and funding",
-        f"{network} anchor address funded: "
-        f"{stage10['balance_sats']:,} sats",
+        funded_summary,
     )
     stage10["status"] = "complete"
-    stage10["detail"] = (
-        f"{network} funding confirmed: "
-        f"{stage10['balance_sats']:,} sats at {funding_address}"
-    )
+    stage10["detail"] = detail
     # Stage 11 (first anchor) runs next in this wizard; `sealrun
     # anchor` repeats it later. Point at it instead of leaving the
     # user at "funded" with nowhere to go.

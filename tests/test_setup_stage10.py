@@ -6,8 +6,12 @@ config: the testnet default with the TTN faucet path, the mainnet stop
 is collected), the funding wait (check-again / stop), the no-funds and
 uncheckable-balance fail-closed stops, resume (funded addresses are
 re-checked on resume, unfunded ones resume at the funding wait), and
-the fork-stop skip. Drives cli.main(argv) in-process with canned
-input, like tests/test_setup_stage8.py and tests/test_setup_stage9.py.
+the fork-stop skip. When the balance lookup does not answer, the wait
+also offers an out-of-band confirmation in the Teratestnet explorer:
+the stage proceeds only on the user's explicit confirmation, recorded
+with its source, and a lookup failure with no confirmation still
+stops. Drives cli.main(argv) in-process with canned input, like
+tests/test_setup_stage8.py and tests/test_setup_stage9.py.
 The chain lookup is always mocked — no live network.
 """
 
@@ -55,6 +59,8 @@ def _run_stage10_setup(
     stage10_balance=100_000,
     stage10_wait="s",
     stage10_confirm="MAINNET",
+    stage10_oob_confirm="y",
+    stage10_oob_txid="",
     balance_fn=None,
 ):
     """Drive the wizard with explicit answers, plus Stage 10 prompts.
@@ -65,6 +71,9 @@ def _run_stage10_setup(
     about. ``stage10_balance`` is sats (an int), None for an
     uncheckable balance, or a list of those in check order.
     ``balance_fn`` replaces the balance check outright.
+    ``stage10_oob_confirm`` / ``stage10_oob_txid`` answer the
+    out-of-band explorer confirmation prompts, offered only when the
+    balance lookup does not answer.
     """
     _set_environment(monkeypatch)
     _run_elevated_launch_in_process(monkeypatch)
@@ -130,6 +139,10 @@ def _run_stage10_setup(
             seen["confirm"].append(prompt)
         elif prompt.startswith("Check the balance again"):
             seen["wait"].append(prompt)
+        elif prompt.startswith("Did you confirm the funding in the explorer"):
+            return stage10_oob_confirm
+        elif prompt.startswith("Paste the funding txid"):
+            return stage10_oob_txid
         return previous_input(prompt)
 
     monkeypatch.setattr("builtins.input", recording_input)
@@ -167,9 +180,9 @@ def test_stage10_testnet_funded_completes(tmp_path, monkeypatch, capsys):
     assert calls == [(address, "testnet")]
     output = capsys.readouterr().out
     assert "Stage 10 — Network choice and funding" in output
-    assert f"Anchor address (testnet): {address}" in output
+    assert f"Anchor address (Teratestnet): {address}" in output
     assert _FAUCET_URL in output
-    assert "Claim 100,000 test sats" in output
+    assert "Claim 100,000 Teratestnet sats" in output
     assert "Funded: 100,000 sats visible" in output
     assert "Stage 10: COMPLETE" in output
     assert (
@@ -185,6 +198,8 @@ def test_stage10_testnet_funded_completes(tmp_path, monkeypatch, capsys):
         "funding_address": address,
         "funded": True,
         "balance_sats": 100_000,
+        "funding_source": "lookup",
+        "funding_txid": None,
     }
 
 
@@ -236,6 +251,12 @@ def test_stage10_no_funds_stops_and_resumes(tmp_path, monkeypatch, capsys):
     assert result == 1
     assert len(seen["network"]) == 1
     assert len(seen["wait"]) == 1
+    # The lookup answered (0 sats), so the wait offers check-again /
+    # stop only — there is no out-of-band option to offer when the
+    # balance is known.
+    assert seen["wait"] == [
+        "Check the balance again, or stop here and resume later? [c/s]: "
+    ]
     address = _anchor_address(tmp_path)
     assert calls == [(address, "testnet")]
     output = capsys.readouterr()
@@ -253,6 +274,8 @@ def test_stage10_no_funds_stops_and_resumes(tmp_path, monkeypatch, capsys):
         "funding_address": address,
         "funded": False,
         "balance_sats": None,
+        "funding_source": "lookup",
+        "funding_txid": None,
     }
 
     # Run 2: funds claimed since; resume skips the network choice and
@@ -291,6 +314,12 @@ def test_stage10_unknown_balance_is_not_zero(tmp_path, monkeypatch, capsys):
 
     assert result == 1
     assert len(seen["wait"]) == 1
+    # The lookup did not answer, so the wait offers the out-of-band
+    # confirmation as well as check-again / stop.
+    assert seen["wait"] == [
+        "Check the balance again, confirm in the explorer, "
+        "or stop here and resume later? [c/o/s]: "
+    ]
     assert len(calls) == 1
     output = capsys.readouterr()
     assert "Could not check the balance" in output.out
@@ -326,6 +355,214 @@ def test_stage10_unknown_then_recheck_funds(tmp_path, monkeypatch, capsys):
     assert output.count("Could not check the balance") == 1
     assert "Funded: 100,000 sats visible" in output
     assert "Stage 10: COMPLETE" in output
+
+
+def test_stage10_lookup_failure_out_of_band_confirms_with_txid(
+    tmp_path, monkeypatch, capsys
+):
+    # The WoC-TTN address index is down (HTTP 500 on the balance
+    # endpoints) while the explorer still answers: the funding wait
+    # offers the out-of-band confirmation, the user confirms in the
+    # explorer and pastes the funding txid, and the stage completes
+    # with the source recorded — distinguishable in the record and
+    # in the self-check report from a lookup confirmation.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+    txid = "ab" * 32
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_balance=None,
+        stage10_wait="o",
+        stage10_oob_confirm="y",
+        stage10_oob_txid=txid,
+    )
+
+    assert result == 0
+    assert seen["wait"] == [
+        "Check the balance again, confirm in the explorer, "
+        "or stop here and resume later? [c/o/s]: "
+    ]
+    assert len(calls) == 1
+    address = _anchor_address(tmp_path)
+    output = capsys.readouterr().out
+    # The input() prompts themselves are not printed under the test
+    # harness (input is monkeypatched); the helper's printed
+    # instruction is what shows the out-of-band path ran.
+    assert "Open the Teratestnet explorer link above" in output
+    assert "test.whatsonchain.com/address/" in output
+    assert "Funded:" not in output
+    assert "Stage 10: COMPLETE" in output
+    assert (
+        f"network testnet; anchor address {address}; "
+        "funded: yes (explorer-confirmed); balance: unknown"
+    ) in output
+    assert (
+        "testnet funding confirmed out-of-band via explorer at "
+        f"{address}; funding txid {txid}"
+    ) in output
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker == {
+        "network": "testnet",
+        "anchor_address": address,
+        "funding_address": address,
+        "funded": True,
+        "balance_sats": None,
+        "funding_source": "explorer",
+        "funding_txid": txid,
+    }
+
+
+def test_stage10_lookup_failure_out_of_band_confirms_without_txid(
+    tmp_path, monkeypatch, capsys
+):
+    # The txid is optional: skipping it still completes, with no
+    # txid recorded.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_balance=None,
+        stage10_wait="o",
+        stage10_oob_confirm="yes",
+        stage10_oob_txid="",
+    )
+
+    assert result == 0
+    assert len(seen["wait"]) == 1
+    assert len(calls) == 1
+    address = _anchor_address(tmp_path)
+    output = capsys.readouterr().out
+    assert "Stage 10: COMPLETE" in output
+    assert "funded: yes (explorer-confirmed); balance: unknown" in output
+    assert "funding txid" not in output
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker["funded"] is True
+    assert marker["funding_source"] == "explorer"
+    assert marker["funding_txid"] is None
+    assert marker["balance_sats"] is None
+
+
+def test_stage10_lookup_failure_out_of_band_bad_txid_not_recorded(
+    tmp_path, monkeypatch, capsys
+):
+    # A pasted value that does not look like a txid (64 hex chars)
+    # is not recorded — but the explicit funding confirmation still
+    # stands, so the stage completes without it.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _, _ = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_balance=None,
+        stage10_wait="o",
+        stage10_oob_confirm="y",
+        stage10_oob_txid="not-a-txid",
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert "does not look like a txid" in output
+    assert "Stage 10: COMPLETE" in output
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker["funded"] is True
+    assert marker["funding_source"] == "explorer"
+    assert marker["funding_txid"] is None
+
+
+def test_stage10_lookup_failure_out_of_band_no_confirmation_stops(
+    tmp_path, monkeypatch, capsys
+):
+    # Fail-closed: the lookup failed and the user did not confirm in
+    # the explorer, so the stage stops — the failed lookup alone
+    # never counts as funded.
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_balance=None,
+        stage10_wait="o",
+        stage10_oob_confirm="n",
+    )
+
+    assert result == 1
+    assert len(seen["wait"]) == 1
+    assert len(calls) == 1
+    output = capsys.readouterr()
+    assert "Funding not confirmed in the explorer" in output.out
+    assert "funding was not confirmed in the explorer" in output.err
+    assert "Funded:" not in output.out
+    assert "Stage 10: STOPPED" in output.out
+    assert "funded: no; balance: unknown" in output.out
+    marker = json.loads(
+        (tmp_path / "keys" / "stage10-funding.json").read_text(encoding="utf-8")
+    )
+    assert marker["funded"] is False
+    assert marker["funding_source"] == "lookup"
+
+
+def test_stage10_funding_record_rejects_bad_source_and_txid(tmp_path):
+    # The funding record validator refuses a record whose
+    # confirmation source or txid is malformed, and accepts a
+    # well-formed explorer-confirmed record (and a pre-change record
+    # with neither key, which reads as a lookup confirmation).
+    address = PrivKey.generate().address("testnet")
+    marker = tmp_path / "stage10-funding.json"
+
+    base = {
+        "network": "testnet",
+        "anchor_address": address,
+        "funding_address": address,
+        "funded": True,
+        "balance_sats": None,
+    }
+    marker.write_text(json.dumps(base), encoding="utf-8")
+    record = cli._stage10_funding_record(marker, address)
+    assert record is not None
+    assert record.get("funding_source", "lookup") == "lookup"
+
+    marker.write_text(
+        json.dumps(
+            {
+                **base,
+                "funding_source": "explorer",
+                "funding_txid": "ab" * 32,
+            }
+        ),
+        encoding="utf-8",
+    )
+    record = cli._stage10_funding_record(marker, address)
+    assert record is not None
+    assert record["funding_source"] == "explorer"
+    assert record["funding_txid"] == "ab" * 32
+
+    marker.write_text(
+        json.dumps({**base, "funding_source": "carrier-pigeon"}),
+        encoding="utf-8",
+    )
+    assert cli._stage10_funding_record(marker, address) is None
+
+    marker.write_text(
+        json.dumps({**base, "funding_txid": 12345}),
+        encoding="utf-8",
+    )
+    assert cli._stage10_funding_record(marker, address) is None
 
 
 def test_stage10_resume_funded_rechecks_balance(tmp_path, monkeypatch, capsys):

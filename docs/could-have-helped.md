@@ -4,10 +4,37 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15).
 
 ---
 
+## 27. An agent platform let a non-admin operator register an MCP server that runs any command on the host
+
+**Date:** Dec 15, 2026 (CVE published Dec 15)
+
+**What happened:** CVE-2026-152636 (CVSS 8.6) is a privilege escalation to remote code execution in Schmitech ORBIT, an AI agent platform, through version 2.23.2. The operator role is deliberately denied admin permissions — users, sessions, conversations, audit — but it holds `config.manage` and `adapters.manage`, and both are unrestricted code-execution primitives. POST `/admin/mcp/servers` registers a stdio MCP server with an arbitrary command, arguments, and environment, and the server spawns it immediately on the host while refreshing its tool cache. The adapter import endpoint takes an arbitrary Python `module.Class` string and imports and instantiates it with no allowlist. Any authenticated non-admin operator can therefore run arbitrary OS commands and Python code as the ORBIT server user and read users, sessions, conversations, and audit logs. The vendor published fix commit 98a967b on Dec 15; the CVE record names no fixed version. No exploitation in the wild has been reported, and the CVE is not in CISA's Known Exploited Vulnerabilities catalog.
+
+**Source:** GitHub Advisory — https://github.com/schmitech/orbit/security/advisories/GHSA-w4cx-pc8q-3cf3
+
+**How SealRun helps:** This is the MCP-config version of the supply-chain case, the same family as CountBot (#25). The manifest hashes the exact MCP server configuration the agent launches with — an operator-registered stdio server swapped in for the sealed one fails launch verification instead of running. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The permissions flaw itself. The registration reaches ORBIT's admin API while the server is already running — SealRun's launch gate doesn't police a running service, and a config changed after launch isn't caught by the launch check. A sealed-but-vulnerable ORBIT is faithfully launched; SealRun proves which build ran, it doesn't fix the permissions model.
+
+---
+
+## 26. Google's own MCP server ignored its auth lock on 25 tools for nine months
+
+**Date:** Dec 14, 2026 (CVE published Dec 14; fix shipped October 2026)
+
+**What happened:** CVE-2026-115487 (CVSS 9.5) is a missing-authentication flaw in Google's MCP Toolbox for Databases (genai-toolbox), the open-source MCP server that hands AI agents access to Cloud SQL, AlloyDB, and other databases — Google markets it for Gemini CLI, Antigravity, Claude Code, and Codex. Twenty-five tools — ten AlloyDB admin tools, thirteen Cloud SQL admin tools, a Cloud Monitoring tool, and a wait helper — overrode the authorization method to return true unconditionally, so a tool configured with `authRequired` advertised the requirement in its manifest but the server never enforced it. With the default `useClientOAuth` off, the server runs tools with its own Application Default Credentials, so an unauthenticated remote caller could run privileged admin tools — creating clusters, instances, databases, and users, cloning instances, restoring backups — and modify the Google Cloud resources behind the server. Versions 0.26.0 through 1.14.0 are affected; the fix shipped in 1.15.0 in October 2026 (PR #4254), and the current release is 1.20.0. No public proof of concept or exploitation is known, and the CVE is not in CISA's Known Exploited Vulnerabilities catalog. The repository had about 17,000 stars on Dec 15.
+
+**Source:** Ostorlab — https://blog.ostorlab.co/google-mcp-toolbox-auth-bypass-cve-2026-115487.html
+
+**How SealRun helps:** This is the stale-version case with a "what you configured is not what ran" twist. The fix has existed since October, but any pre-fix copy still running fails launch verification against a manifest sealed with the fixed 1.15.0 build. The `authRequired` setting is exactly the kind of launch-time claim the manifest is meant to make provable: the tool manifest advertised a lock the server never enforced. In v2 mode, the journal records the sealed launch and the agent's exit, not which tools were called at runtime.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable Toolbox is faithfully launched — SealRun proves which build ran, it doesn't enforce authentication. It also can't stop an unauthenticated caller reaching an exposed server directly, or police what a verified agent does with the tools it legitimately holds.
+
+---
 ## 25. A DNS-rebound web page could make an AI agent tool run any command through its MCP test endpoint
 
 **Date:** Dec 14, 2026 (CVE published Dec 14; issue disclosed Dec 12)
@@ -361,10 +388,10 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all twenty-five
+## The pattern across all twenty-seven
 
-- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24, 25):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
+- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
 - **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16):** SealRun does not stop the trick — but the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
 - **Agents acting beyond their brief (2, 8, 9, 11, 18):** the agent does something nobody authorised, faster than a human can watch. The journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the launch record is the layer that still holds. SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.

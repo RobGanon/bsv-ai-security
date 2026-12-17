@@ -4,10 +4,79 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16).
 
 ---
 
+## 30. A coding-agent plugin's deny list could be talked around with shell syntax
+
+**Date:** Dec 15, 2026 (CVE published Dec 15; fix in 2.0.0)
+
+**What happened:** CVE-2026-150232 (CVSS 7.2) is an incorrect-authorization flaw in mksglu context-mode, a plugin for coding agents with an MCP server. Its `ctx_execute`, `ctx_execute_file`, and `ctx_batch_execute` tools enforce the user's `permissions.deny` rules by matching anchored regular expressions against the raw command text — then run the command through a shell. Quoting, backslash escapes, line continuations, variable expansion, `eval`, brace groups, leading assignments or redirects, absolute paths, and wrapper commands such as `env`, `xargs`, or `bash -c` change what the shell executes without matching the deny pattern, so untrusted input steering the agent can run shell commands the operator explicitly blocked. For non-shell languages the check only scrapes string literals from the source code. All versions before 2.0.0 are affected; the fix shipped in 2.0.0 (commit 772c31e). No exploitation in the wild has been reported, and the CVE is not in CISA's Known Exploited Vulnerabilities catalog.
+
+**Source:** CVE record — https://www.cve.org/CVERecord?id=CVE-2026-150232
+
+**How SealRun helps:** This is the "agent did what it was told not to" case. The deny rules are the operator's explicit bound on the agent, and the tool let untrusted input walk around them. SealRun's part is the launch gate: the manifest hashes the exact MCP server build, so a pre-2.0.0 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The bypass itself. A sealed-but-vulnerable context-mode is faithfully launched — SealRun proves which build ran, it doesn't enforce the deny list. The agent was steered at runtime by untrusted input, and SealRun does not police what a verified agent executes.
+
+---
+
+## 29. A widely used Atlassian MCP server shipped eleven flaws that let an agent read data it was told not to
+
+**Date:** Dec 15, 2026 (CVEs published Dec 15; fixed in 0.24.1)
+
+**What happened:** Version 0.24.1 of sooperset's mcp-atlassian — the MCP server that connects AI assistants to Jira and Confluence — fixed a batch of eleven vulnerabilities disclosed Dec 15, led by CVE-2026-152976 (CVSS 7.1): a JQL/CQL injection that lets MCP server users bypass the JIRA_PROJECTS_FILTER and CONFLUENCE_SPACES_FILTER allowlists by injecting unbalanced parentheses such as `') OR ('`, and read Jira issues or Confluence pages from restricted projects and spaces. The same release fixed an authorization bypass of the same allowlists (CVE-2026-152975), a critical SSRF via the download_attachment tool (CVE-2026-152952), SSRF and credential exfiltration via URL headers (CVE-2026-152965), an authentication bypass via the SSE transport (CVE-2026-152979), and six more SSRF, path-traversal, and OAuth-callback flaws (CVE-2026-152963, -152964, -152966, -152969, -152977, -152978). The headline flaw affects 0.22.0 through 0.24.0; other flaws in the batch reach back as far as 0.13.1. No exploitation in the wild has been reported.
+
+**Source:** GitHub Advisory — https://github.com/sooperset/mcp-atlassian/security/advisories/GHSA-7vjf-5wh5-87q7
+
+**How SealRun helps:** This is the stale-version case at scale — eleven flaws, one fixed release. Any pre-0.24.1 copy still running fails launch verification against a manifest sealed with the fixed build. The allowlist bypass is the point: the operator set filters to bound what the agent could see, and the server let the agent read past them anyway — the manifest proves which server build launched, so a stale copy can't quietly stand in for the fixed one. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaws themselves. A sealed-but-vulnerable mcp-atlassian is faithfully launched — SealRun proves which build ran, it doesn't enforce the allowlists or patch the injection. It also can't stop an agent from being steered into a crafted query at runtime; that is the server's own validation job.
+
+---
+
+## 28. Okta's own MCP server let log text steer an admin's agent — and skip confirmation
+
+**Date:** Dec 15, 2026 (Okta Trust Center advisory; CVE published Dec 15)
+
+**What happened:** CVE-2026-135413 (CVSS 5.9) is an indirect prompt injection flaw (CWE-1427) in Okta's open-source MCP server, okta-mcp-server. Text in Okta System Log fields — such as the User-Agent header on a failed login — was passed to the connected LLM without demarcated content boundaries, so an attacker could plant instruction text in a log field that an administrator's agent later reads when querying logs, steering the model into system transactions within the MCP server's configured OAuth scopes. Worse, in versions before 1.1.9, state-modifying tools using the default confirmation mechanism could execute without explicit user confirmation if the connected MCP client did not support protocol-level elicitation. Okta credits researcher Eli Ainhorn with the disclosure. The fix shipped in version 1.1.9 on Dec 15, 2026. No exploitation in the wild has been reported.
+
+**Source:** Okta Trust Center — https://trust.okta.com/security-advisories/indirect-prompt-injection-via-system-log-fields-in-okta-open-source-mcp-server-cve-2026-135413
+
+**How SealRun helps:** This is the LogLurking case again — the same family as Kong (#16), now in an identity vendor's own server. The fix exists in 1.1.9, but any pre-fix copy still running fails launch verification against a manifest sealed with the fixed build. The manifest proves the launch was the sealed server build and config, ruling out a swapped server as the cause. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The injection itself. The poisoned text arrived inside log output the agent was supposed to read, and SealRun does not police what a verified agent reads at runtime or stop it from following planted instructions — and it cannot enforce the confirmation step the pre-fix server skipped.
+
+---
+
+## 27. An agent platform let a non-admin operator register an MCP server that runs any command on the host
+
+**Date:** Dec 15, 2026 (CVE published Dec 15)
+
+**What happened:** CVE-2026-152636 (CVSS 8.6) is a privilege escalation to remote code execution in Schmitech ORBIT, an AI agent platform, through version 2.23.2. The operator role is deliberately denied admin permissions — users, sessions, conversations, audit — but it holds `config.manage` and `adapters.manage`, and both are unrestricted code-execution primitives. POST `/admin/mcp/servers` registers a stdio MCP server with an arbitrary command, arguments, and environment, and the server spawns it immediately on the host while refreshing its tool cache. The adapter import endpoint takes an arbitrary Python `module.Class` string and imports and instantiates it with no allowlist. Any authenticated non-admin operator can therefore run arbitrary OS commands and Python code as the ORBIT server user and read users, sessions, conversations, and audit logs. The vendor published fix commit 98a967b on Dec 15; the CVE record names no fixed version. No exploitation in the wild has been reported, and the CVE is not in CISA's Known Exploited Vulnerabilities catalog.
+
+**Source:** GitHub Advisory — https://github.com/schmitech/orbit/security/advisories/GHSA-w4cx-pc8q-3cf3
+
+**How SealRun helps:** This is the MCP-config version of the supply-chain case, the same family as CountBot (#25). The manifest hashes the exact MCP server configuration the agent launches with — an operator-registered stdio server swapped in for the sealed one fails launch verification instead of running. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The permissions flaw itself. The registration reaches ORBIT's admin API while the server is already running — SealRun's launch gate doesn't police a running service, and a config changed after launch isn't caught by the launch check. A sealed-but-vulnerable ORBIT is faithfully launched; SealRun proves which build ran, it doesn't fix the permissions model.
+
+---
+
+## 26. Google's own MCP server ignored its auth lock on 25 tools for nine months
+
+**Date:** Dec 14, 2026 (CVE published Dec 14; fix shipped October 2026)
+
+**What happened:** CVE-2026-115487 (CVSS 9.5) is a missing-authentication flaw in Google's MCP Toolbox for Databases (genai-toolbox), the open-source MCP server that hands AI agents access to Cloud SQL, AlloyDB, and other databases — Google markets it for Gemini CLI, Antigravity, Claude Code, and Codex. Twenty-five tools — ten AlloyDB admin tools, thirteen Cloud SQL admin tools, a Cloud Monitoring tool, and a wait helper — overrode the authorization method to return true unconditionally, so a tool configured with `authRequired` advertised the requirement in its manifest but the server never enforced it. With the default `useClientOAuth` off, the server runs tools with its own Application Default Credentials, so an unauthenticated remote caller could run privileged admin tools — creating clusters, instances, databases, and users, cloning instances, restoring backups — and modify the Google Cloud resources behind the server. Versions 0.26.0 through 1.14.0 are affected; the fix shipped in 1.15.0 in October 2026 (PR #4254), and the current release is 1.20.0. No public proof of concept or exploitation is known, and the CVE is not in CISA's Known Exploited Vulnerabilities catalog. The repository had about 17,000 stars on Dec 15.
+
+**Source:** Ostorlab — https://blog.ostorlab.co/google-mcp-toolbox-auth-bypass-cve-2026-115487.html
+
+**How SealRun helps:** This is the stale-version case with a "what you configured is not what ran" twist. The fix has existed since October, but any pre-fix copy still running fails launch verification against a manifest sealed with the fixed 1.15.0 build. The `authRequired` setting is exactly the kind of launch-time claim the manifest is meant to make provable: the tool manifest advertised a lock the server never enforced. In v2 mode, the journal records the sealed launch and the agent's exit, not which tools were called at runtime.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable Toolbox is faithfully launched — SealRun proves which build ran, it doesn't enforce authentication. It also can't stop an unauthenticated caller reaching an exposed server directly, or police what a verified agent does with the tools it legitimately holds.
+
+---
 ## 25. A DNS-rebound web page could make an AI agent tool run any command through its MCP test endpoint
 
 **Date:** Dec 14, 2026 (CVE published Dec 14; issue disclosed Dec 12)
@@ -361,12 +430,12 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all twenty-five
+## The pattern across all thirty
 
-- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24, 25):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
-- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16):** SealRun does not stop the trick — but the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
-- **Agents acting beyond their brief (2, 8, 9, 11, 18):** the agent does something nobody authorised, faster than a human can watch. The journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
+- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
+- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28):** SealRun does not stop the trick — but the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
+- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30):** the agent does something nobody authorised, faster than a human can watch. The journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the launch record is the layer that still holds. SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.
 
 *SealRun proves what launched and, in v2 mode, records the sealed launch and the agent's exit — not what it thought in vectors, and not what happened at runtime after launch.*

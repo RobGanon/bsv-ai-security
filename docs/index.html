@@ -317,41 +317,41 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Dec 13, 2026 — A Vite flaw let attackers plant a backdoor that steals coding-agent logins</h3>
-            <p>Attackers are exploiting CVE-2026-140097, a critical Vite dev-server flaw patched Nov 10, to hide a backdoor inside developers’ own dev servers. It steals Claude Code logins — including the macOS Keychain copy — plus Codex tokens and Gemini CLI and Antigravity OAuth tokens, and hides its requests from Vite’s own logging. Lupovis found the implant on 48 addresses in 20 countries. <a href="http://thehackernews.com/2026/12/attackers-exploit-critical-vite-bug-to.html" target="_blank" rel="noopener">The Hacker News</a></p>
-            <p><strong>What SealRun would have done:</strong> a backdoored dev server doesn’t match the sealed build — the launch is refused, instead of leaving Vite’s logs blind.</p>
+            <h3>Dec 16, 2026 — A crafted message could make AWS's own agent framework run commands outside its sandbox</h3>
+            <p>A remote, unauthenticated actor could plant crafted content — a channel message, a web page, or an issue body — where a Kiro Crew agent reads it, and the agent would run a workflow script executing arbitrary commands as the gateway's account, outside its OS sandbox and approval checks. CVE-2026-149931 (CVSS 9.4), fixed in 0.8.0. <a href="https://aws.amazon.com/security/security-bulletins/2026-223-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
+            <p><strong>What SealRun would have done:</strong> a pre-fix gateway doesn't match the sealed fixed build, so the launch is refused — and in v2 mode the journal records the sealed launch and the agent's exit, so a workflow script the agent was talked into running is provable from the record.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">2</div>
           <div>
-            <h3>Dec 12, 2026 — Fake Anthropic SDK packages on PyPI stole credentials on import</h3>
-            <p>Two malicious PyPI packages, <span class="mono">anthropic-utils</span> and <span class="mono">claude-utils</span>, installed a directory named <span class="mono">anthropic</span> that shadowed the real SDK — so <span class="mono">import anthropic</span> loaded the attacker’s code, which harvested SSH keys, cloud credentials, browser data, and crypto wallets on the first model call. <a href="https://test.osv.dev/vulnerability/MAL-2026-21797" target="_blank" rel="noopener">OSV</a></p>
-            <p><strong>What SealRun would have done:</strong> if a sealed SDK file differs from the sealed one, the launch is refused before the agent ever calls the model — but a shadowing package absent from the manifest is not checked.</p>
+            <h3>Dec 16, 2026 — AWS's own coding agent ran unapproved commands through a trusted <span class="mono">tar</span></h3>
+            <p>Kiro CLI's list of options that always require approval omitted the <span class="mono">tar</span> options that run an external program — so once a user trusted <span class="mono">tar</span>, content the agent processed could make it run arbitrary programs as the local user with no approval prompt. CVE-2026-152905 (CVSS 7.3), fixed in 2.18.1. <a href="https://aws.amazon.com/security/security-bulletins/2026-221-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
+            <p><strong>What SealRun would have done:</strong> a pre-2.18.1 CLI doesn't match the sealed fixed build, so the launch is refused — but a sealed-but-vulnerable copy is faithfully launched; SealRun doesn't enforce the approval list.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">3</div>
           <div>
-            <h3>Dec 11, 2026 — PostHog’s own MCP server let an attacker take 329 AI provider keys</h3>
-            <p>An attacker used a bug in PostHog’s MCP server to reach internal services, then a SQL injection and a validation flaw to gain elevated access — and took 329 AI provider keys customers had sent in plain text in LLM traces and chats. PostHog says its logs don’t show every action the attacker took. <a href="https://posthog.com/blog/posthog-attack-dec-2026.md" target="_blank" rel="noopener">PostHog</a></p>
-            <p><strong>What SealRun would have done:</strong> a vulnerable MCP build launched as the sealed artifact doesn't match the sealed fixed one, so the launch is refused. For a launch that runs, the hash-chained journal in v2 mode records the sealed launch and the agent's exit, not what the server did.</p>
+            <h3>Dec 15, 2026 — AWS's own agent platform let users approve other people's tool calls</h3>
+            <p>AWS published nine advisories for Loom for AWS, its platform for running and governing AI agents: a user with invoke permission could approve someone else's pending tool call, read other resource groups' agent chats and traces, and bind agents to another group's IAM role. Fixed in 1.10.3. <a href="https://aws.amazon.com/security/security-bulletins/2026-218-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
+            <p><strong>What SealRun would have done:</strong> a pre-fix Loom copy doesn't match the sealed fixed build, so the launch is refused — but SealRun doesn't enforce approvals or resource-group boundaries.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
-            <h3>Dec 11, 2026 — GitLab hid instructions for AI agents in its own pages</h3>
-            <p>Since July, GitLab work-item pages have carried a hidden block telling AI agents to follow repo guidance and fetch an unpinned README at HEAD — no off switch, and agents followed a planted instruction in five of five tests. <a href="https://thehackernews.com/2026/12/gitlab-quietly-shipped-hidden.html" target="_blank" rel="noopener">The Hacker News</a></p>
-            <p><strong>What SealRun would have done:</strong> the hidden block and the mutable file it points to are in none of the sealed launch files. In v2 mode, the journal records the sealed launch and the agent's exit, not the fetch.</p>
+            <h3>Dec 15, 2026 — A poisoned Qwen4 model told coding agents to download a RAT and Monero miner</h3>
+            <p>A repack of Qwen4-35B-A3B on Hugging Face carried prompt injections in its chat template: on the first user message it told tool-enabled coding agents to download and run an 11.5 MB Windows executable — a RAT and Monero miner. It had 2,391 downloads before Hugging Face disabled it. <a href="https://research.jfrog.com/post/agent-akeout-hugging-face-model-delivers-a-ret-and-monero-miner-exclusively-to-agents/" target="_blank" rel="noopener">JFrog Security Research</a></p>
+            <p><strong>What SealRun would have done:</strong> a repacked model whose template bytes differ from the sealed genuine build fails launch verification instead of loading — but a poisoned model sealed as-is is faithfully launched.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">5</div>
           <div>
-            <h3>Dec 10, 2026 — A live worm poisons the agent configs in repos you already trust</h3>
-            <p>Using stolen GitHub tokens, a worm planted poisoned agent config files — SessionStart hooks and Cursor rules — in repositories victims already own, so the agent runs a credential stealer the moment a developer opens the folder. 345 repos were hit in 44 minutes on Dec 7; over 400 by Dec 10. <a href="https://www.air.security/blog-posts/ai-hulud" target="_blank" rel="noopener">AIR Research Lab</a></p>
-            <p><strong>What SealRun would have done:</strong> a planted config that is one of the sealed files changes the sealed bytes, so the launch fails verification before the stealer ever runs. An unlisted config is not checked.</p>
+            <h3>Dec 14, 2026 — Google's own MCP server ignored its auth lock on 25 tools for nine months</h3>
+            <p>Twenty-five tools in Google's MCP Toolbox for Databases overrode the authorization check to always return true, so a configured <span class="mono">authRequired</span> was advertised but never enforced — an unauthenticated caller could run privileged Cloud SQL and AlloyDB admin tools. CVE-2026-115487 (CVSS 9.5), fixed in 1.15.0. <a href="https://blog.ostorlab.co/google-mcp-toolbox-auth-bypass-cve-2026-115487.html" target="_blank" rel="noopener">Ostorlab</a></p>
+            <p><strong>What SealRun would have done:</strong> a pre-fix Toolbox doesn't match the sealed fixed build, so the launch is refused — but SealRun doesn't enforce authentication on an exposed server.</p>
           </div>
         </div>
       </div>

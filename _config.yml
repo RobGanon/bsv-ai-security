@@ -1,0 +1,22 @@
+# GitHub Pages / Jekyll settings for robganon.github.io/bsv-ai-security.
+#
+# The landing page (docs/index.html) is a plain static file with no front
+# matter, so Jekyll copies it through untouched. This file exists for one
+# job only: give the incidents list a layout.
+#
+# docs/could-have-helped.md is the source of truth for the list and is
+# overwritten by the nightly news watch on every sync, so it must NOT
+# carry front matter of its own — anything in it would be wiped. The
+# `defaults` scope below applies the layout (and title) to that one file
+# by path instead. Jekyll processes a file that matches a defaults scope
+# even though it has no front matter of its own, and renders it to
+# could-have-helped.html. No other file is affected: the scope names the
+# exact file, so docs/index.html keeps passing through as-is.
+
+defaults:
+  - scope:
+      path: "docs/could-have-helped.md"
+    values:
+      layout: "incidents"
+      title: "Where SealRun could have helped | SealRun"
+      description: "The full list of real incidents where SealRun could have helped — newest first, with what it would and wouldn't have caught."

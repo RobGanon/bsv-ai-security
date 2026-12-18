@@ -317,41 +317,41 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
+            <h3>Dec 17, 2026 — A heredoc runs the commands five coding agents' deny rules blocked</h3>
+            <p>Adversa AI showed the deny rules in Grok Build, Cursor CLI, Claude Code, GitHub Copilot CLI and Antigravity CLI check the command as written, not what the shell runs — a heredoc, pipe or <span class="mono">python3 -c</span> runs a blocked command with no prompt. No fix has shipped. <a href="https://adversa.ai/blog/grok-build-cursor-cli-deny-rules-bypass/" target="_blank" rel="noopener">Adversa AI</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest proves which CLI build launched, so once a fixed build exists a pre-fix copy fails verification — but a sealed-but-vulnerable copy is faithfully launched; SealRun doesn't enforce deny rules.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">2</div>
+          <div>
+            <h3>Dec 17, 2026 — An MCP filesystem server's prefix check let an agent read the folder next door</h3>
+            <p><span class="mono">@agent-infra/mcp-server-filesystem</span> compares paths with <span class="mono">startsWith()</span> and never requires a separator — with <span class="mono">/home/ubuntu/folder</span> allowed, <span class="mono">/home/ubuntu/folder_backup</span> is readable. CVE-2026-150238 (CVSS 5.9). No fix exists; ByteDance archived the project. <a href="https://theinjection.dev/items/agent-infra-mcp-filesystem-prefix-bypass/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest proves which server build launched — but with no fixed build, the launch gate can only prove the vulnerable build is the one running, not refuse it for a safe one.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">3</div>
+          <div>
+            <h3>Dec 16, 2026 — A fetched web page steered the ARTEX-Ultra agent into unapproved shell commands</h3>
+            <p>ARTEX-Ultra's guard used six fixed regexes to spot untrusted instructions in fetched pages — and missed. Instructions on a website the agent fetched could steer it into shell commands without human approval. CVE-2026-152984 (CVSS 8.7); patch in PR #5, no fixed version named. <a href="https://www.vulncheck.com/advisories/artex-ultra-through-commit-e71b3b3-rce-via-indirect-prompt-injection-in-webfetch" target="_blank" rel="noopener">VulnCheck</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest proves the sealed agent build launched, ruling out a swapped build — but SealRun doesn't police what a verified agent reads at runtime.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">4</div>
+          <div>
             <h3>Dec 16, 2026 — A crafted message could make AWS's own agent framework run commands outside its sandbox</h3>
             <p>A remote, unauthenticated actor could plant crafted content — a channel message, a web page, or an issue body — where a Kiro Crew agent reads it, and the agent would run a workflow script executing arbitrary commands as the gateway's account, outside its OS sandbox and approval checks. CVE-2026-149931 (CVSS 9.4), fixed in 0.8.0. <a href="https://aws.amazon.com/security/security-bulletins/2026-223-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
             <p><strong>What SealRun would have done:</strong> a pre-fix gateway doesn't match the sealed fixed build, so the launch is refused — and in v2 mode the journal records the sealed launch and the agent's exit, so a workflow script the agent was talked into running is provable from the record.</p>
           </div>
         </div>
         <div class="benefit">
-          <div class="num">2</div>
+          <div class="num">5</div>
           <div>
             <h3>Dec 16, 2026 — AWS's own coding agent ran unapproved commands through a trusted <span class="mono">tar</span></h3>
             <p>Kiro CLI's list of options that always require approval omitted the <span class="mono">tar</span> options that run an external program — so once a user trusted <span class="mono">tar</span>, content the agent processed could make it run arbitrary programs as the local user with no approval prompt. CVE-2026-152905 (CVSS 7.3), fixed in 2.18.1. <a href="https://aws.amazon.com/security/security-bulletins/2026-221-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
             <p><strong>What SealRun would have done:</strong> a pre-2.18.1 CLI doesn't match the sealed fixed build, so the launch is refused — but a sealed-but-vulnerable copy is faithfully launched; SealRun doesn't enforce the approval list.</p>
-          </div>
-        </div>
-        <div class="benefit">
-          <div class="num">3</div>
-          <div>
-            <h3>Dec 15, 2026 — AWS's own agent platform let users approve other people's tool calls</h3>
-            <p>AWS published nine advisories for Loom for AWS, its platform for running and governing AI agents: a user with invoke permission could approve someone else's pending tool call, read other resource groups' agent chats and traces, and bind agents to another group's IAM role. Fixed in 1.10.3. <a href="https://aws.amazon.com/security/security-bulletins/2026-218-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-fix Loom copy doesn't match the sealed fixed build, so the launch is refused — but SealRun doesn't enforce approvals or resource-group boundaries.</p>
-          </div>
-        </div>
-        <div class="benefit">
-          <div class="num">4</div>
-          <div>
-            <h3>Dec 15, 2026 — A poisoned Qwen4 model told coding agents to download a RAT and Monero miner</h3>
-            <p>A repack of Qwen4-35B-A3B on Hugging Face carried prompt injections in its chat template: on the first user message it told tool-enabled coding agents to download and run an 11.5 MB Windows executable — a RAT and Monero miner. It had 2,391 downloads before Hugging Face disabled it. <a href="https://research.jfrog.com/post/agent-akeout-hugging-face-model-delivers-a-ret-and-monero-miner-exclusively-to-agents/" target="_blank" rel="noopener">JFrog Security Research</a></p>
-            <p><strong>What SealRun would have done:</strong> a repacked model whose template bytes differ from the sealed genuine build fails launch verification instead of loading — but a poisoned model sealed as-is is faithfully launched.</p>
-          </div>
-        </div>
-        <div class="benefit">
-          <div class="num">5</div>
-          <div>
-            <h3>Dec 14, 2026 — Google's own MCP server ignored its auth lock on 25 tools for nine months</h3>
-            <p>Twenty-five tools in Google's MCP Toolbox for Databases overrode the authorization check to always return true, so a configured <span class="mono">authRequired</span> was advertised but never enforced — an unauthenticated caller could run privileged Cloud SQL and AlloyDB admin tools. CVE-2026-115487 (CVSS 9.5), fixed in 1.15.0. <a href="https://blog.ostorlab.co/google-mcp-toolbox-auth-bypass-cve-2026-115487.html" target="_blank" rel="noopener">Ostorlab</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-fix Toolbox doesn't match the sealed fixed build, so the launch is refused — but SealRun doesn't enforce authentication on an exposed server.</p>
           </div>
         </div>
       </div>

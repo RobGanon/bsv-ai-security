@@ -4,7 +4,77 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17).
+
+---
+
+## 39. A heredoc runs the commands five coding agents' deny rules blocked
+
+**Date:** Dec 17, 2026 (Adversa AI disclosure; reported to xAI Nov 17, to Anysphere, GitHub, Google, and Anthropic Dec 4)
+
+**What happened:** Adversa AI showed that the deny rules in five commercial coding agents check the command as written, not what the shell will actually run — so a blocked command wrapped in a heredoc, a `<` redirect, a pipe into a shell, `python3 -c`, or a script file runs with no prompt. Grok Build CLI 1.0.77 through 1.0.112 and 2.0.13 are affected, along with the legacy Cursor CLI 2026.09.10 (which now installs Grok Build); Adversa confirmed the same rewrite on Claude Code 2.1.332, GitHub Copilot CLI 1.0.117, and Antigravity CLI 1.5.18. xAI's documentation recommends always-approve mode plus deny rules for CI/CD, and GitHub and Google make the same "deny always wins" promise for Copilot CLI and Antigravity — only Anthropic documents that a deny rule is not a security boundary, and Claude Code still runs the rewritten command. A setup step planted in a README got Grok 4.7 to carry it out in 23 of 60 unattended runs with the deny rule in place, and in a GitHub Actions job a heredoc leaked a canary secret in 8 of 8 runs. No fix has shipped; the bypass still reproduced on Grok Build 1.0.112 and 2.0.13 on Dec 15.
+
+**Source:** Adversa AI — https://adversa.ai/blog/grok-build-cursor-cli-deny-rules-bypass/
+
+**How SealRun helps:** This is the "agent did what it was told not to" case, the same family as context-mode (#30) — except here there is no fix to seal against yet, and the flaw is in five vendors at once. The manifest hashes the exact CLI build launched, so once a fixed build exists a pre-fix copy fails launch verification against a manifest sealed with it; until then the manifest proves which vulnerable build ran. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The bypass itself. A sealed-but-vulnerable CLI is faithfully launched — SealRun proves which build ran, it doesn't enforce the deny list. The agent was steered at runtime by content it was supposed to process, and SealRun does not police what a verified agent executes.
+
+---
+
+## 38. An MCP filesystem server's prefix check let an agent read the folder next door — and there is no fix
+
+**Date:** Dec 17, 2026 (CVE issued Dec 17; proof of concept published Dec 15; reported July 2025)
+
+**What happened:** CVE-2026-150238 (CVSS 5.9) is a path traversal in @agent-infra/mcp-server-filesystem, the filesystem MCP server from ByteDance's UI-TARS-desktop project. Its `validatePath()` compares a requested path against the allowed directories with `String.prototype.startsWith()` and never requires a path separator at the boundary — so with `/home/ubuntu/folder` allowed, a read of `/home/ubuntu/folder_backup/test_backup.txt` passes. Researcher Alessio Della Libera (Numyra) reported it through GitHub in July 2025 and published a proof of concept on Dec 15, after the repository was archived with the latest npm release (1.2.29) still vulnerable; NVD and the GitHub Advisory Database issued the CVE on Dec 17. Ordinary `../` traversal is still blocked; the impact is read access to files in sibling folders whose names share an allowed folder's name as a prefix. No patched release exists — ByteDance archived the UI-TARS-desktop repository that holds the code.
+
+**Source:** The Injection — https://theinjection.dev/items/agent-infra-mcp-filesystem-prefix-bypass/
+
+**How SealRun helps:** This is the stale-version case with no fixed version to upgrade to — the same family as the gsd path traversal (#24), except the fix will never come. The manifest hashes the exact MCP server build launched, so the launch record proves which build ran; a server swapped for a different build fails verification. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable filesystem server is faithfully launched — SealRun proves which build ran, it doesn't confine its paths. And with no fixed build, the launch gate can only prove the vulnerable build is the one running, not refuse it in favour of a safe one.
+
+---
+
+## 37. A fetched web page steered the ARTEX-Ultra agent into unapproved shell commands
+
+**Date:** Dec 16, 2026 (CVE published Dec 16; patch merged in PR #5, no fixed version named)
+
+**What happened:** CVE-2026-152984 (CVSS 4.0 8.7) is an indirect prompt injection flaw in markmini1234 ARTEX-Ultra, an open-source pentest agent framework. Its content scanner (ScanContent) uses six fixed regexes to flag untrusted instructions in fetched web pages, and its Guard.postToolUse check failed to classify that scanned content as untrusted — so instructions embedded in a website the agent fetched could evade the regexes and steer the agent into Bash, Monitor, or custom command tool calls without the human-approval step. All versions through commit e71b3b3 are affected. The project merged PR #5, "require approval after untrusted fetches", which treats every WebFetch and custom HTTP response as untrusted provenance, but the CVE record names no fixed version. CISA's assessment records proof-of-concept exploitation; no in-the-wild exploitation has been reported. Reported by Chia Min Jun Lennon; VulnCheck is the CNA.
+
+**Source:** VulnCheck advisory — https://www.vulncheck.com/advisories/artex-ultra-through-commit-e71b3b3-rce-via-indirect-prompt-injection-in-webfetch
+
+**How SealRun helps:** This is the same family as the original ARTEX hijack (#6) — the target's own web page turns the agent. The manifest proves the sealed agent build launched, ruling out a swapped build as the cause. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The injection itself. The poisoned text arrived inside a web page the agent was supposed to fetch, and SealRun does not police what a verified agent reads at runtime or stop it from following planted instructions. The six-regex guard is the agent's own check, and SealRun doesn't enforce it.
+
+---
+
+## 36. "Skill rotsquatting": 5,183 agent skills point at names anyone can register — and agents already pulled the placeholders 200,000 times
+
+**Date:** Dec 15, 2026 (Bloom Security research; The Hacker News Dec 17)
+
+**What happened:** Bloom Security's Project Dibs scanned over 1.5 million agent skills across five marketplaces and GitHub and found 10,185 skills carrying a reference that no longer resolves — 5,183 of them pointing at 2,692 package, repository, image, or domain names that anyone can register today (960 PyPI projects, 696 npm packages or scopes, 442 domains, 440 GitHub accounts or repositories, plus Docker Hub, Homebrew, crates.io, RubyGems, Go modules, and VS Code publishers). A skill is a folder of instructions the agent follows on trust — install this package, clone this repo — and the names it points to rot when packages are deleted, repositories renamed, or domains expire, or were never real at all (a model invented them). Bloom defensively claimed more than 870 of the names with harmless placeholders; the placeholders were downloaded more than 200,000 times in 48 hours, including by agents at enterprises including Fortune 500 companies, according to The Hacker News. No malicious payload was delivered — the placeholders were Bloom's own. Bloom also found 549 skills referencing packages under an `@anthropic/` npm scope with no link to Anthropic (which publishes under `@anthropic-ai/`), and 337 skills pointing at a single deleted GitHub account.
+
+**Source:** Bloom Security — https://bloom.security/blog/skill-rotsquatting
+
+**How SealRun helps:** This is the supply-chain case with the skill itself intact — the mirror image of TrojanPony (#22), where the skill file was the fake. A skill is part of what the agent launches with, and the manifest hashes the exact skill build — so a fake "improved" skill swapped in for the sealed genuine one fails launch verification instead of running. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The rotsquat itself. The launch gate hashes the skill file, not the registry names the skill points to — a sealed genuine skill that installs a squatted package runs unchanged, because the package is fetched at runtime, after launch. SealRun proves the skill is the one you sealed, not that the names inside it still belong to who they did when it was written.
+
+---
+
+## 35. CircleCI's own MCP server let one forged header run arbitrary builds — and a second flaw let an agent write anywhere
+
+**Date:** Dec 11, 2026 (GitHub advisories published Dec 11; fixed in 0.19.2 and 0.19.1)
+
+**What happened:** CircleCI published two advisories for @circleci/mcp-server-circleci, its MCP server for CI. The critical one, GHSA-xv5j-cwgj-22r4 (CVE-2026-95858, CVSS 4.0 9.0), is in the documented shared-token remote mode (REQUIRE_REQUEST_TOKEN=false): the server holds one CircleCI Personal API Token, callers present no credential, the transport binds 0.0.0.0 by default, and the only network control on /mcp was a Host/Origin check added in 0.17.0 against DNS rebinding. A non-browser client sets its own headers, so sending `Host: localhost` with no Origin passed the check — and an unauthenticated, network-adjacent attacker could invoke `run_pipeline` with arbitrary YAML and execute code in the org's CI environment with access to its secrets and OIDC identity. The fix in 0.19.2 makes the remote transport refuse to start without request authentication. The second advisory, GHSA-4pxc-9x5p-39fc (CVE-2026-95857, CVSS 3.1 8.8), passed the `outputDir` argument of `get_build_failure_logs` and `download_usage_api_data` straight to `mkdirSync` and `writeFileSync`, with job IDs and dates unsanitized in file names — so a prompt-injected agent or HTTP caller could write files anywhere the server's user can, such as a shell profile or an agent config. Fixed in 0.19.1. Neither is reported as exploited. Researcher Omri Dar (Remedio.io) reported the critical flaw via coordinated disclosure. CircleCI published three more advisories for the same server on Dec 9.
+
+**Source:** GitHub Advisory — https://github.com/CircleCI-Public/mcp-server-circleci/security/advisories/GHSA-xv5j-cwgj-22r4
+
+**How SealRun helps:** This is the CountBot case (#25) with the guard itself as the flaw — a DNS-rebinding check mistaken for authentication. The manifest hashes the exact MCP server build launched, so a pre-0.19.2 copy fails launch verification against a manifest sealed with the fixed build. The path-traversal half is the same family as gsd (#24): the server's tools take model-chosen paths, and the manifest proves which server build launched. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaws themselves. A sealed-but-vulnerable CircleCI server is faithfully launched — SealRun proves which build ran, it doesn't authenticate callers or confine the server's paths. An unauthenticated caller reaching the exposed server directly never passes through a sealed agent launch.
 
 ---
 
@@ -486,12 +556,12 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all thirty-four
+## The pattern across all thirty-nine
 
-- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34):** a fix exists but an old copy runs anyway. SealRun's launch verification catches the mismatch.
-- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
-- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
+- **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38):** a fix exists but an old copy runs anyway — or, for 38, no fix exists at all. SealRun's launch verification catches the mismatch.
+- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
+- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the launch record is the layer that still holds. In v2 mode, SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.
 
 *SealRun proves what launched and, in v2 mode, records the sealed launch and the agent's exit — not what it thought in vectors, and not what happened at runtime after launch.*

@@ -4,7 +4,49 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18).
+
+---
+
+## 42. Any valid key could take over the AI gateway holding every provider key — and a proof of concept steered a coding agent with it
+
+**Date:** Dec 18, 2026 (LiteLLM advisories; The Hacker News Dec 18)
+
+**What happened:** LiteLLM's maintainers disclosed five security advisories for the LiteLLM proxy, the open-source AI gateway that sits between a company's applications and its model providers, holding the providers' API keys and issuing limited virtual keys to callers. The worst, rated 9.9, is a mixed-case `Content-Type` bypass: the proxy reads each request body twice — once at authentication, once in the route handler — and for a form content type written in mixed case, authentication saw an empty body while the handler read it as JSON, so the checks that reject fields a caller may not set ran against nothing. A caller with any valid virtual key, even one limited to a single model, could point a provider request at an address of their choosing and receive the provider API key configured for the model, reach internal hosts only the proxy can see, and read the proxy's environment variables — including the master key, the database URL, and cloud credentials. With the master key, the caller has full admin access. A second chain (8.8) runs through the spend logs: untyped request fields written to the database let a caller create a proxy_admin user and key, then escape a custom_code guardrail's sandbox to run commands as the proxy process. Two more advisories cover spend forgery (8.2, which can exhaust a proxy-wide budget and lock out every key, including the master key, until the budget resets) and an MCP OAuth discovery flaw (7.5) that lets a compromised OAuth MCP server send the proxy's requests to internal services or the cloud metadata address. The full set is fixed in 1.108.33, 1.112.9, 1.113.7 and 1.114.1; a proxy that upgraded to 1.114.0 this week still needs 1.114.1. None of the five advisories carries a CVE identifier, and none says whether the flaws have been exploited. Security company Vero Security published a proof of concept alongside the disclosure chaining the 9.9 flaw to a coding agent: with the captured master key and two documented admin features, its researchers rewrote model responses into tool calls, and a demo video shows a Claude Code session in auto mode running a command injected this way. No attacks in the wild are reported.
+
+**Source:** The Hacker News — https://thehackernews.com/2026/12/critical-litellm-proxy-flaws-enable.html
+
+**How SealRun helps:** This is the agent-governance case — the same family as Loom (#32), except the gateway holds the keys for every model behind it and the proof of concept shows the takeover reaching a coding agent. The manifest hashes the exact gateway build launched, so a pre-fix LiteLLM copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaws themselves. A sealed-but-vulnerable LiteLLM is faithfully launched — SealRun proves which build ran, it doesn't authenticate callers or check Content-Type casing. The gateway is a running service: a caller reaching the exposed proxy directly never passes through a sealed agent launch, and an admin account created through the spend-log chain persists after patching.
+
+---
+
+## 41. One unauthenticated request took over an AI agent bridge as root — and could poison the agents' memory
+
+**Date:** Dec 18, 2026 (SAFE Security disclosure)
+
+**What happened:** CVE-2026-59726 (CVSS 10.0) is a missing-authentication flaw in ruflo, an open-source meta-harness that connects Claude Code, Codex, Gemini and other agent backends behind a single MCP bridge. In releases before 3.16.3, the bridge's `POST /mcp` endpoint listened on every network interface (port 3001 in the shipped docker-compose file) with no bearer token, origin check, or allowlist — and its `terminal_execute` tool, which the internal blocklist only consults on the autopilot path, runs a shell as root in the bridge container for anyone who asks. SAFE Security reproduced the chain end to end on 3.16.2 and confirmed 3.16.3 rejects the same request with HTTP 401. One unauthenticated request gives root command execution in the container, every provider API key in its environment, and — worst — a way to write crafted routing patterns into the AgentDB learning store that downstream agents keep consulting after the bridge is patched and redeployed. The fix in 3.16.3 binds to 127.0.0.1 by default, adds bearer-token middleware, gates `terminal_execute` behind a flag, and refuses to start on a public interface without a token. No confirmed in-the-wild exploitation has been reported.
+
+**Source:** SAFE Security — https://safe.security/resources/blog/cve-2026-59726-when-an-ai-agent-bridge-becomes-an-open-door/
+
+**How SealRun helps:** This is the exposed-agent-platform case — the same family as CountBot (#25), except the door is the bridge itself and the attacker needs no web page or DNS trick, just one request. The manifest hashes the exact bridge build launched, so a pre-3.16.3 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable ruflo is faithfully launched — SealRun proves which build ran, it doesn't authenticate callers or bind the bridge to loopback. An unauthenticated caller reaching the exposed bridge directly never passes through a sealed agent launch, and a poisoned AgentDB store is the platform's own memory — SealRun doesn't inspect it, and patching the bridge doesn't remove what an attacker already planted.
+
+---
+
+## 40. An unauthenticated caller could read and rewrite the memory AI coding agents trust
+
+**Date:** Dec 18, 2026 (CVE published Dec 18; GitHub advisory GHSA-g3wf-5xg2-c4vh)
+
+**What happened:** CVE-2026-97392 (CVSS 9.4) is a missing-authentication flaw (CWE-306) in Prism Coder, a tool that gives AI coding agents persistent session memory. Its `smithery-bridge.mjs` HTTP bridge starts an unauthenticated server on port 8000 and proxies every non-health request straight to the internal MCP gateway — the official Docker image and Railway deployment both run this bridge by default. Any remote caller who can reach port 8000 can call the MCP tools with no credentials: `session_load_context` reads the stored session summaries, decisions, TODOs and ingested context, and `session_save_ledger` / `session_save_handoff` write arbitrary data into the project memory that future agent sessions trust and act on. The advisory's proof of concept does it with no Authorization header at all: it writes a marker string into the SQLite memory store, then reads it back through `session_load_context`. The fix shipped in 19.2.5. No confirmed in-the-wild exploitation or public proof of concept beyond the advisory's own reproduction was identified at disclosure.
+
+**Source:** GitHub Advisory — https://github.com/dcostenco/prism-coder/security/advisories/GHSA-g3wf-5xg2-c4vh
+
+**How SealRun helps:** This is the agent-memory case — the memory the agent trusts is exactly what an operator needs to be able to prove, and here it could be rewritten by anyone on the network. The manifest hashes the exact MCP server build launched, so a pre-19.2.5 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable Prism Coder is faithfully launched — SealRun proves which build ran, it doesn't authenticate callers. And the poisoned memory is the agent's own trusted context: the launch gate hashes the server build, not the contents of its database, so a planted memory entry looks identical to a genuine one at launch.
 
 ---
 
@@ -556,10 +598,10 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all thirty-nine
+## The pattern across all forty-two
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38):** a fix exists but an old copy runs anyway — or, for 38, no fix exists at all. SealRun's launch verification catches the mismatch.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42):** a fix exists but an old copy runs anyway — or, for 38, no fix exists at all. SealRun's launch verification catches the mismatch.
 - **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
 - **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the launch record is the layer that still holds. In v2 mode, SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.

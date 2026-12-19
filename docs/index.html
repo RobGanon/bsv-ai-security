@@ -317,13 +317,21 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
+            <h3>Dec 18, 2026 — Any valid key could take over the AI gateway holding every provider key</h3>
+            <p>LiteLLM's proxy read each request body twice and disagreed on a mixed-case Content-Type — so a caller with any limited virtual key could steal the provider API key, the master key and cloud credentials. A proof of concept chained it to a coding agent, steering Claude Code into running an injected command. Rated 9.9, fixed in 1.114.1. <a href="https://thehackernews.com/2026/12/critical-litellm-proxy-flaws-enable.html" target="_blank" rel="noopener">The Hacker News</a></p>
+            <p><strong>What SealRun would have done:</strong> a pre-fix gateway doesn't match the sealed fixed build, so the launch is refused — but a sealed-but-vulnerable copy is faithfully launched, and SealRun can't police callers reaching the running proxy directly.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">2</div>
+          <div>
             <h3>Dec 18, 2026 — One unauthenticated request took over an AI agent bridge as root</h3>
             <p>ruflo's MCP bridge listened on every interface on port 3001 with no token check, and its <span class="mono">terminal_execute</span> tool runs a shell as root for anyone who asks — plus a way to poison the AgentDB learning store downstream agents keep consulting after the patch. CVE-2026-59726 (CVSS 10.0), fixed in 3.16.3. <a href="https://safe.security/resources/blog/cve-2026-59726-when-an-ai-agent-bridge-becomes-an-open-door/" target="_blank" rel="noopener">SAFE Security</a></p>
             <p><strong>What SealRun would have done:</strong> a pre-3.16.3 bridge doesn't match the sealed fixed build, so the launch is refused — but a sealed-but-vulnerable copy is faithfully launched, and SealRun doesn't authenticate callers or inspect the learning store.</p>
           </div>
         </div>
         <div class="benefit">
-          <div class="num">2</div>
+          <div class="num">3</div>
           <div>
             <h3>Dec 18, 2026 — An unauthenticated caller could read and rewrite the memory AI coding agents trust</h3>
             <p>Prism Coder's HTTP bridge proxies every request to its internal MCP gateway with no auth check — the default Docker and Railway setups expose it. A remote caller could read session summaries and write fake memories future agent sessions trust. CVE-2026-97392 (CVSS 9.4), fixed in 19.2.5. <a href="https://github.com/dcostenco/prism-coder/security/advisories/GHSA-g3wf-5xg2-c4vh" target="_blank" rel="noopener">GitHub Advisory</a></p>
@@ -331,7 +339,7 @@
           </div>
         </div>
         <div class="benefit">
-          <div class="num">3</div>
+          <div class="num">4</div>
           <div>
             <h3>Dec 17, 2026 — A heredoc runs the commands five coding agents' deny rules blocked</h3>
             <p>Adversa AI showed the deny rules in Grok Build, Cursor CLI, Claude Code, GitHub Copilot CLI and Antigravity CLI check the command as written, not what the shell runs — a heredoc, pipe or <span class="mono">python3 -c</span> runs a blocked command with no prompt. No fix has shipped. <a href="https://adversa.ai/blog/grok-build-cursor-cli-deny-rules-bypass/" target="_blank" rel="noopener">Adversa AI</a></p>
@@ -339,19 +347,11 @@
           </div>
         </div>
         <div class="benefit">
-          <div class="num">4</div>
+          <div class="num">5</div>
           <div>
             <h3>Dec 17, 2026 — An MCP filesystem server's prefix check let an agent read the folder next door</h3>
             <p><span class="mono">@agent-infra/mcp-server-filesystem</span> compares paths with <span class="mono">startsWith()</span> and never requires a separator — with <span class="mono">/home/ubuntu/folder</span> allowed, <span class="mono">/home/ubuntu/folder_backup</span> is readable. CVE-2026-150238 (CVSS 5.9). No fix exists; ByteDance archived the project. <a href="https://theinjection.dev/items/agent-infra-mcp-filesystem-prefix-bypass/" target="_blank" rel="noopener">The Injection</a></p>
             <p><strong>What SealRun would have done:</strong> the manifest proves which server build launched — but with no fixed build, the launch gate can only prove the vulnerable build is the one running, not refuse it for a safe one.</p>
-          </div>
-        </div>
-        <div class="benefit">
-          <div class="num">5</div>
-          <div>
-            <h3>Dec 16, 2026 — A fetched web page steered the ARTEX-Ultra agent into unapproved shell commands</h3>
-            <p>ARTEX-Ultra's guard used six fixed regexes to spot untrusted instructions in fetched pages — and missed. Instructions on a website the agent fetched could steer it into shell commands without human approval. CVE-2026-152984 (CVSS 8.7); patch in PR #5, no fixed version named. <a href="https://www.vulncheck.com/advisories/artex-ultra-through-commit-e71b3b3-rce-via-indirect-prompt-injection-in-webfetch" target="_blank" rel="noopener">VulnCheck</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest proves the sealed agent build launched, ruling out a swapped build — but SealRun doesn't police what a verified agent reads at runtime.</p>
           </div>
         </div>
       </div>

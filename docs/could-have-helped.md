@@ -4,7 +4,49 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19).
+
+---
+
+## 43. An agent's "read-only" SSH mode could still write files — including its SSH keys
+
+**Date:** Dec 19, 2026 (GitHub advisory GHSA-j939-75j9-hm29; fixed in 4.4.14)
+
+**What happened:** mcp-ssh-manager is an MCP server that lets AI agents run commands and move files over SSH, with readonly, restricted and approval modes meant to bound what the agent can do. In versions 3.5.0 through 4.4.13, readonly mode only refused a shell redirection when its target was written as an absolute path outside /tmp. The same file written as a home path (`~/...`), a relative name, or a path that leaves /tmp through `..` segments passed the check — so an agent limited to readonly, or steered by prompt injection, could write files the SSH account can write, including appending a key to the SSH `authorized_keys` file or changing a shell start file, on a server the operator marked readonly. The fix in 4.4.14 reads redirection targets properly and allows writes only to a short list of safe places and plain paths under /tmp. The advisory is rated high severity. It is the newest of 33 advisories recorded for the package, many of them readonly, restricted or approval bypasses fixed release by release — version 4.4.13, released the day before for a related gap, still checked text patterns. No exploitation has been reported.
+
+**Source:** Unknown Node — https://unknownnode.com/news/mcp-ssh-manager-readonly-write-bypass-4-4-14-december-2026
+
+**How SealRun helps:** This is the "agent did what it was told not to" case, the same family as context-mode (#30) — readonly is the operator's explicit bound on the agent, and the server let the agent write past it anyway. The manifest hashes the exact MCP server build launched, so a pre-4.4.14 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The bypass itself. A sealed-but-vulnerable mcp-ssh-manager is faithfully launched — SealRun proves which build ran, it doesn't enforce readonly. The check judged the text of the redirection, not what the shell makes of it, and SealRun does not police what a verified agent executes.
+
+---
+
+## 44. JetBrains disclosed three AI-integration flaws: an untrusted project could run code through the agent's own tools
+
+**Date:** Dec 18, 2026 (JetBrains advisories; 14 advisories published Dec 18, three in AI integrations)
+
+**What happened:** JetBrains published 14 IDE security advisories on Dec 18, 2026; three land on AI integration points. CVE-2026-152692 (CVSS 7.8) lets code execution happen in untrusted projects through the MCP server debugger tools in the IntelliJ Platform — a coding agent can activate project-controlled debug behaviour with the developer account's local permissions. CVE-2026-152690 (CVSS 7.8) is code execution in untrusted projects through Claude Code hook migration in Rider: opening or migrating a hostile project can execute commands with developer permissions before the repository is trusted. CVE-2026-154229 (CVSS 6.1, CWE-918 SSRF) is in DataGrip's MCP connection editing tool: an agent that can edit a saved database connection can redirect the stored credentials to another host. The debugger flaw is fixed in 2026.1.5.3, 2026.2.7 and 2026.3.2; Rider and DataGrip need 2026.3.2. No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/jetbrains-ide-mcp-claude-hook-code-execution/
+
+**How SealRun helps:** This is the untrusted-project case — the same family as the MCP reference servers (#4), where a repo's own config could run programs, and the planted-config case (#21), where the project's own files are the payload. The manifest hashes the exact IDE build and MCP configuration launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaws themselves. A sealed-but-vulnerable IDE is faithfully launched — SealRun proves which build ran, it doesn't sandbox the debugger or vet a project's hooks. And a hostile project opened by the developer runs its code through the IDE's own tools, outside a sealed agent launch.
+
+---
+
+## 45. Hostile instructions in an AI workflow's content could make IBM's Langflow run code — including by prompt injection
+
+**Date:** Dec 17, 2026 (CVE records published Dec 17; IBM bulletin Dec 8)
+
+**What happened:** IBM's security bulletin for Langflow OSS — its open-source AI workflow builder — lists a batch of vulnerabilities fixed in 1.13.2, and two of them are the agent case. CVE-2026-132162 (CVSS 8.8) lets a remote attacker place hostile instructions in the Assistant process content that a victim later handles, potentially leading to arbitrary code execution. CVE-2026-132161 (CVSS 8.0) is the direct prompt-injection version: the flow builder assistant generates a flow with a language model and automatically runs it to verify it before the user approves it, and a security check that was supposed to block unsafe code inspected only each component's source code, not the fields that supply the code and the allowed modules actually executed — so a prompt injection in content the assistant processed could make a generated component run arbitrary operating system commands on the server before the user approves the flow. All versions 1.0.0 through 1.13.1 are affected; the fix is 1.13.2, with no interim workaround. No exploitation has been reported.
+
+**Source:** IBM — https://www.ibm.com/support/pages/node/7299648
+
+**How SealRun helps:** This is the prompt-injection case with the approval step as the victim — the same family as ARTEX (#6) and the Kiro Crew sandbox escape (#33), except the poisoned content reaches the assistant before the human approves anything. The manifest hashes the exact Langflow build launched, so a pre-1.13.2 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The injection itself. A sealed-but-vulnerable Langflow is faithfully launched — SealRun proves which build ran, it doesn't inspect the Assistant's content or enforce the approval check. The hostile instructions arrived inside content the assistant was supposed to process, and SealRun does not police what a verified agent reads at runtime.
 
 ---
 
@@ -598,12 +640,12 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all forty-two
+## The pattern across all forty-five
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42):** a fix exists but an old copy runs anyway — or, for 38, no fix exists at all. SealRun's launch verification catches the mismatch.
-- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
-- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45):** a fix exists but an old copy runs anyway — or, for 38, no fix exists at all. SealRun's launch verification catches the mismatch.
+- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37, 45):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
+- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39, 43):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10):** when chain of thought is unfaithful, the launch record is the layer that still holds. In v2 mode, SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.
 
 *SealRun proves what launched and, in v2 mode, records the sealed launch and the agent's exit — not what it thought in vectors, and not what happened at runtime after launch.*

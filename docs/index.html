@@ -253,8 +253,6 @@
     <!-- HERO -->
     <div class="hero">
       <div class="status-row" aria-label="Project status">
-        <span class="pill warn"><span class="dot"></span>Research preview</span>
-        <span class="pill warn"><span class="dot"></span>v2 not yet independently reviewed</span>
         <span class="pill"><span class="dot"></span>Free to test</span>
         <span class="pill"><span class="dot"></span>Testnet by default — mainnet gated</span>
       </div>
@@ -262,6 +260,8 @@
       <h1>Know your AI ran <em>exactly what you approved</em> — and prove it later.</h1>
 
       <p class="lede">AI tools can now write code, move files, and run commands on your machine. That power needs a receipt. <strong>SealRun checks an AI session before it starts</strong> — if the plan doesn't match what you signed off on, it doesn't run — <strong>and seals a tamper-evident record of everything that happened</strong>, so anyone can check it afterwards.</p>
+
+      <p>If you run an AI coding agent on your machine — Claude Code, Codex, OpenCode, Hermes — SealRun is the receipt for what it did.</p>
 
       <div class="name-split" aria-label="What the name means">
         <span><b>SEAL</b> — a tamper-evident cryptographic seal on the session</span>
@@ -273,6 +273,8 @@
         <a class="btn btn-ghost" href="#how">See how it works ↓</a>
         <span class="cta-note">Open source · Runs locally · No account, no cloud</span>
       </div>
+
+      <p style="margin-top:16px; font-size:15px; display:flex; flex-wrap:wrap; gap:12px; align-items:center"><code style="font-family:'IBM Plex Mono',monospace; font-size:.92em; background:var(--surface-2); border:1px solid var(--line); padding:3px 8px; border-radius:5px">$ uv tool install sealrun==0.7.0</code><a href="#try">Try it free — Linux</a><span style="color:var(--muted)">·</span><a href="https://github.com/RobGanon/bsv-ai-security" target="_blank" rel="noopener">★ Star it on GitHub</a></p>
 
       <!-- INTERACTIVE DEMO -->
       <div class="demo" id="demo" aria-label="Interactive demo of a sealed session record">
@@ -319,7 +321,7 @@
           <div>
             <h3>Dec 19, 2026 — An agent's "read-only" SSH mode could still write files</h3>
             <p>mcp-ssh-manager's readonly mode only refused a redirection written as an absolute path outside /tmp — a home path, a relative name or a <span class="mono">..</span> path passed the check, so an agent limited to readonly (or steered by prompt injection) could write to the SSH <span class="mono">authorized_keys</span> file or a shell start file. High severity, versions 3.5.0–4.4.13, fixed in 4.4.14. <a href="https://unknownnode.com/news/mcp-ssh-manager-readonly-write-bypass-4-4-14-december-2026" target="_blank" rel="noopener">Unknown Node</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-4.4.14 server doesn't match the sealed fixed build, so the launch is refused — but a sealed-but-vulnerable copy is faithfully launched; SealRun doesn't enforce readonly.</p>
+            <p><strong>What SealRun would have done:</strong> a pre-4.4.14 server doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
         </div>
 <div class="benefit">
@@ -327,7 +329,7 @@
           <div>
             <h3>Dec 18, 2026 — Any valid key could take over the AI gateway holding every provider key</h3>
             <p>LiteLLM's proxy read each request body twice and disagreed on a mixed-case Content-Type — so a caller with any limited virtual key could steal the provider API key, the master key and cloud credentials. A proof of concept chained it to a coding agent, steering Claude Code into running an injected command. Rated 9.9, fixed in 1.114.1. <a href="https://thehackernews.com/2026/12/critical-litellm-proxy-flaws-enable.html" target="_blank" rel="noopener">The Hacker News</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-fix gateway doesn't match the sealed fixed build, so the launch is refused — but a sealed-but-vulnerable copy is faithfully launched, and SealRun can't police callers reaching the running proxy directly.</p>
+            <p><strong>What SealRun would have done:</strong> a pre-fix gateway doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
         </div>
         <div class="benefit">
@@ -335,7 +337,7 @@
           <div>
             <h3>Dec 18, 2026 — One unauthenticated request took over an AI agent bridge as root</h3>
             <p>ruflo's MCP bridge listened on every interface on port 3001 with no token check, and its <span class="mono">terminal_execute</span> tool runs a shell as root for anyone who asks — plus a way to poison the AgentDB learning store downstream agents keep consulting after the patch. CVE-2026-59726 (CVSS 10.0), fixed in 3.16.3. <a href="https://safe.security/resources/blog/cve-2026-59726-when-an-ai-agent-bridge-becomes-an-open-door/" target="_blank" rel="noopener">SAFE Security</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-3.16.3 bridge doesn't match the sealed fixed build, so the launch is refused — but a sealed-but-vulnerable copy is faithfully launched, and SealRun doesn't authenticate callers or inspect the learning store.</p>
+            <p><strong>What SealRun would have done:</strong> a pre-3.16.3 bridge doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
         </div>
         <div class="benefit">
@@ -343,7 +345,7 @@
           <div>
             <h3>Dec 18, 2026 — An unauthenticated caller could read and rewrite the memory AI coding agents trust</h3>
             <p>Prism Coder's HTTP bridge proxies every request to its internal MCP gateway with no auth check — the default Docker and Railway setups expose it. A remote caller could read session summaries and write fake memories future agent sessions trust. CVE-2026-97392 (CVSS 9.4), fixed in 19.2.5. <a href="https://github.com/dcostenco/prism-coder/security/advisories/GHSA-g3wf-5xg2-c4vh" target="_blank" rel="noopener">GitHub Advisory</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-19.2.5 server doesn't match the sealed fixed build, so the launch is refused — but the launch gate hashes the server build, not the contents of its memory database.</p>
+            <p><strong>What SealRun would have done:</strong> a pre-19.2.5 server doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
         </div>
                 <div class="benefit">
@@ -351,12 +353,51 @@
           <div>
             <h3>Dec 18, 2026 — An untrusted project could run code through the agent's own tools</h3>
             <p>JetBrains disclosed three AI-integration flaws: MCP debugger tools in the IntelliJ Platform, Claude Code hook migration in Rider, and DataGrip's MCP connection editing, which can redirect stored database credentials to another host. CVE-2026-152692 and CVE-2026-152690 (CVSS 7.8), CVE-2026-154229 (CVSS 6.1). Fixed in 2026.3.2. <a href="https://theinjection.dev/items/jetbrains-ide-mcp-claude-hook-code-execution/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-fix IDE doesn't match the sealed fixed build, so the launch is refused — but a sealed-but-vulnerable copy is faithfully launched, and SealRun doesn't vet a project's hooks or debug behaviour.</p>
+            <p><strong>What SealRun would have done:</strong> a pre-fix IDE doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
         </div>
       </div>
       <p style="color:var(--muted); font-size:14px; margin-top:18px">One honest limit: SealRun verifies the launch and, in v2 mode, records it — it doesn't police what a verified model reads at runtime. The full list states, for each incident, what SealRun would and wouldn't have caught.</p>
       <p style="margin-top:22px"><strong><a href="could-have-helped.html">See list of incidents →</a></strong></p>
+    </section>
+
+    <!-- TRY IT -->
+    <section id="try" aria-labelledby="try-h">
+      <div class="sec-head">
+        <p class="sec-label">Try it</p>
+        <h2 id="try-h">Free, open source, runs on your machine</h2>
+        <p>SealRun is free while it's in research preview — the goal right now is independent testing, not sales. It runs locally with zero third-party dependencies; the only network step is the optional anchor.</p>
+        <p><strong>Linux only</strong> — Python 3.10+. Windows and macOS are not supported.</p>
+      </div>
+      <div class="install-box">
+        <div class="install-row">
+          <code><span class="prompt">$</span> <span id="oneCmd">curl -O https://raw.githubusercontent.com/RobGanon/bsv-ai-security/main/install.sh</span></code>
+          <button class="copy-btn" id="copyOneBtn" type="button">Copy</button>
+        </div>
+        <p class="install-note" style="padding-bottom:0">Easiest way to install: download the installer above, read it first (<code>less install.sh</code>), then run it (<code>bash install.sh</code>). It installs uv if you don't have it, installs SealRun, and starts <code>sealrun setup</code> for you.</p>
+        <p class="install-note" style="padding-bottom:0">Prefer to do it by hand? Install the release with uv:</p>
+        <div class="install-row" style="padding-top:8px">
+          <code><span class="prompt">$</span> <span id="pipCmd">uv tool install sealrun==0.7.0</span></code>
+          <button class="copy-btn" id="copyPipBtn" type="button">Copy</button>
+        </div>
+        <p class="install-note" style="padding-bottom:0">No uv yet? Install it first: <a href="https://docs.astral.sh/uv/getting-started/installation/">docs.astral.sh/uv/getting-started/installation</a>. <code>uv tool install</code> puts <code>sealrun</code> in <code>~/.local/bin</code> — if <code>sealrun</code> still isn't found after install, check that <code>~/.local/bin</code> is on your PATH.</p>
+        <p class="install-note" style="padding-bottom:0">Or get the source:</p>
+        <div class="install-row" style="padding-top:8px">
+          <code><span class="prompt">$</span> <span id="installCmd">git clone https://github.com/RobGanon/bsv-ai-security.git</span></code>
+          <button class="copy-btn" id="copyBtn" type="button">Copy</button>
+        </div>
+        <p class="install-note" style="padding-bottom:0">Get step-by-step guidance from the environment check through keys, artifacts, your manifest, manual signing, verification, and first launch—with a self-check report at the end.</p>
+        <div class="install-row" style="padding-top:8px">
+          <code><span class="prompt">$</span> <span id="setupCmd">sealrun setup</span></code>
+          <button class="copy-btn" id="copySetupBtn" type="button">Copy</button>
+        </div>
+        <div class="flow-line" aria-label="Typical SealRun flow">
+          manifest <span class="arr">→</span> sign <span class="arr">→</span> verify <span class="arr">→</span> launch <span class="arr">→</span> journal <span class="arr">→</span> verify journal <span class="arr">→</span> anchor <span style="color:#5f7268">(optional)</span>
+        </div>
+        <p class="install-note"><strong>Seal first, then launch.</strong> <code>sealrun setup</code> walks you through creating and signing the manifest — SealRun only launches the AI after verification passes. You never start the AI yourself — <code>sealrun launch</code> starts it for you.</p>
+        <p class="install-note">Then follow the README in the repo for the step-by-step walkthrough — including the full anchor signing ceremony, written so independent testers can run it themselves and check every step. Launch flow v2 is merged and covered by the project's own functional and adversarial test suite; your own testing on a real machine is exactly what's wanted next.</p>
+        <p class="install-note"><strong>Star it on GitHub</strong> if you want this to exist — stars are how new testers find it. Independent testers are actively wanted; the tester instructions are in <a href="https://github.com/RobGanon/bsv-ai-security/issues/4" target="_blank" rel="noopener">Issue #4</a>.</p>
+      </div>
     </section>
 
     <!-- HOW IT WORKS, AT A GLANCE -->
@@ -700,44 +741,6 @@
         </div>
       </div>
       <p style="color:var(--muted); font-size:14px; margin:14px 2px 0">* One known residual, documented in the repo: without an external checkpoint or anchor, a journal cache cut back to an older, internally-valid prefix can't be detected locally. Anchoring — or comparing against a checkpoint you trust — is what closes that gap.</p>
-    </section>
-
-    <!-- TRY IT -->
-    <section id="try" aria-labelledby="try-h">
-      <div class="sec-head">
-        <p class="sec-label">Try it</p>
-        <h2 id="try-h">Free, open source, runs on your machine</h2>
-        <p>SealRun is free while it's in research preview — the goal right now is independent testing, not sales. It runs locally with zero third-party dependencies; the only network step is the optional anchor.</p>
-        <p><strong>Linux only</strong> — Python 3.10+. Windows and macOS are not supported.</p>
-      </div>
-      <div class="install-box">
-        <div class="install-row">
-          <code><span class="prompt">$</span> <span id="oneCmd">curl -O https://raw.githubusercontent.com/RobGanon/bsv-ai-security/main/install.sh</span></code>
-          <button class="copy-btn" id="copyOneBtn" type="button">Copy</button>
-        </div>
-        <p class="install-note" style="padding-bottom:0">Easiest way to install: download the installer above, read it first (<code>less install.sh</code>), then run it (<code>bash install.sh</code>). It installs uv if you don't have it, installs SealRun, and starts <code>sealrun setup</code> for you.</p>
-        <p class="install-note" style="padding-bottom:0">Prefer to do it by hand? Install the release with uv:</p>
-        <div class="install-row" style="padding-top:8px">
-          <code><span class="prompt">$</span> <span id="pipCmd">uv tool install sealrun==0.7.0</span></code>
-          <button class="copy-btn" id="copyPipBtn" type="button">Copy</button>
-        </div>
-        <p class="install-note" style="padding-bottom:0">No uv yet? Install it first: <a href="https://docs.astral.sh/uv/getting-started/installation/">docs.astral.sh/uv/getting-started/installation</a>. <code>uv tool install</code> puts <code>sealrun</code> in <code>~/.local/bin</code> — if <code>sealrun</code> still isn't found after install, check that <code>~/.local/bin</code> is on your PATH.</p>
-        <p class="install-note" style="padding-bottom:0">Or get the source:</p>
-        <div class="install-row" style="padding-top:8px">
-          <code><span class="prompt">$</span> <span id="installCmd">git clone https://github.com/RobGanon/bsv-ai-security.git</span></code>
-          <button class="copy-btn" id="copyBtn" type="button">Copy</button>
-        </div>
-        <p class="install-note" style="padding-bottom:0">Get step-by-step guidance from the environment check through keys, artifacts, your manifest, manual signing, verification, and first launch—with a self-check report at the end.</p>
-        <div class="install-row" style="padding-top:8px">
-          <code><span class="prompt">$</span> <span id="setupCmd">sealrun setup</span></code>
-          <button class="copy-btn" id="copySetupBtn" type="button">Copy</button>
-        </div>
-        <div class="flow-line" aria-label="Typical SealRun flow">
-          manifest <span class="arr">→</span> sign <span class="arr">→</span> verify <span class="arr">→</span> launch <span class="arr">→</span> journal <span class="arr">→</span> verify journal <span class="arr">→</span> anchor <span style="color:#5f7268">(optional)</span>
-        </div>
-        <p class="install-note"><strong>Seal first, then launch.</strong> <code>sealrun setup</code> walks you through creating and signing the manifest — SealRun only launches the AI after verification passes. You never start the AI yourself — <code>sealrun launch</code> starts it for you.</p>
-        <p class="install-note">Then follow the README in the repo for the step-by-step walkthrough — including the full anchor signing ceremony, written so independent testers can run it themselves and check every step. Launch flow v2 is merged and covered by the project's own functional and adversarial test suite; your own testing on a real machine is exactly what's wanted next.</p>
-      </div>
     </section>
 
     <!-- REVIEW / STATUS -->

@@ -319,41 +319,41 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Dec 19, 2026 — An agent's "read-only" SSH mode could still write files</h3>
-            <p>mcp-ssh-manager's readonly mode only refused a redirection written as an absolute path outside /tmp — a home path, a relative name or a <span class="mono">..</span> path passed the check, so an agent limited to readonly (or steered by prompt injection) could write to the SSH <span class="mono">authorized_keys</span> file or a shell start file. High severity, versions 3.5.0–4.4.13, fixed in 4.4.14. <a href="https://unknownnode.com/news/mcp-ssh-manager-readonly-write-bypass-4-4-14-december-2026" target="_blank" rel="noopener">Unknown Node</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-4.4.14 server doesn't match the sealed fixed build, so the launch is refused.</p>
+            <h3>Dec 21, 2026 — AWS's own MCP server let agent-read content create IAM roles</h3>
+            <p>AWS's Serverless MCP Server had a template-injection flaw (CVE-2026-155803, CVSS 8.4): content an agent processes could create IAM roles in the operator's AWS account or alter the CloudFront Function serving the deployed site — on servers started with <span class="mono">--allow-write</span>, the configuration the README recommends. Fixed in 0.2.5. <a href="https://aws.amazon.com/security/security-bulletins/2026-237-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
+            <p><strong>What SealRun would have done:</strong> a pre-0.2.5 server doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
         </div>
-<div class="benefit">
+        <div class="benefit">
           <div class="num">2</div>
           <div>
-            <h3>Dec 18, 2026 — Any valid key could take over the AI gateway holding every provider key</h3>
-            <p>LiteLLM's proxy read each request body twice and disagreed on a mixed-case Content-Type — so a caller with any limited virtual key could steal the provider API key, the master key and cloud credentials. A proof of concept chained it to a coding agent, steering Claude Code into running an injected command. Rated 9.9, fixed in 1.114.1. <a href="https://thehackernews.com/2026/12/critical-litellm-proxy-flaws-enable.html" target="_blank" rel="noopener">The Hacker News</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-fix gateway doesn't match the sealed fixed build, so the launch is refused.</p>
+            <h3>Dec 21, 2026 — An MCP Python interpreter listened with no authentication at all</h3>
+            <p>mcp-python-interpreter 1.2.4–1.2.5 bound its HTTP transports to <span class="mono">0.0.0.0:8000</span> by default and exposed <span class="mono">run_python_code</span> with no authentication — the tool passes caller code straight to <span class="mono">eval()</span> and <span class="mono">exec()</span>. CVE-2026-155815 (CVSS 9.8), public proof of concept, no fixed release named. <a href="https://www.vulncheck.com/advisories/mcp-python-interpreter-through-1.2.5-unauthenticated-remote-code-execution-via-http-transport" target="_blank" rel="noopener">VulnCheck</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact server build launched, so the launch record proves which build ran.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">3</div>
           <div>
-            <h3>Dec 18, 2026 — One unauthenticated request took over an AI agent bridge as root</h3>
-            <p>ruflo's MCP bridge listened on every interface on port 3001 with no token check, and its <span class="mono">terminal_execute</span> tool runs a shell as root for anyone who asks — plus a way to poison the AgentDB learning store downstream agents keep consulting after the patch. CVE-2026-59726 (CVSS 10.0), fixed in 3.16.3. <a href="https://safe.security/resources/blog/cve-2026-59726-when-an-ai-agent-bridge-becomes-an-open-door/" target="_blank" rel="noopener">SAFE Security</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-3.16.3 bridge doesn't match the sealed fixed build, so the launch is refused.</p>
+            <h3>Dec 21, 2026 — A tool name from an untrusted MCP server became code in Pydantic's Logfire</h3>
+            <p>Logfire's <span class="mono">instrument_mcp()</span> put the server-supplied tool name into a Python <span class="mono">str.format()</span> span template — a hostile MCP server could leak sensitive request data, stall the app, or reach code execution. CVE-2026-156489 (CVSS 9.2), fixed in 6.0.1. <a href="https://github.com/pydantic/logfire/security/advisories/GHSA-rgqf-mf77-7rcf" target="_blank" rel="noopener">GitHub Advisory</a></p>
+            <p><strong>What SealRun would have done:</strong> a pre-6.0.1 Logfire doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
-            <h3>Dec 18, 2026 — An unauthenticated caller could read and rewrite the memory AI coding agents trust</h3>
-            <p>Prism Coder's HTTP bridge proxies every request to its internal MCP gateway with no auth check — the default Docker and Railway setups expose it. A remote caller could read session summaries and write fake memories future agent sessions trust. CVE-2026-97392 (CVSS 9.4), fixed in 19.2.5. <a href="https://github.com/dcostenco/prism-coder/security/advisories/GHSA-g3wf-5xg2-c4vh" target="_blank" rel="noopener">GitHub Advisory</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-19.2.5 server doesn't match the sealed fixed build, so the launch is refused.</p>
+            <h3>Dec 21, 2026 — Two ways past an MCP server's allowed-directory check</h3>
+            <p>cli-mcp-server through 0.2.5 checked <span class="mono">ALLOWED_DIR</span> with a plain string prefix and no separator boundary — a prompt-injected client could read sibling folders like <span class="mono">/app2</span> — and a bare <span class="mono">..</span> argument skipped the check entirely. CVE-2026-155816 (CVSS 8.2) and CVE-2026-25871 (CVSS 6.9); patch in PR #26, no fixed release named. <a href="https://www.cve.org/CVERecord?id=CVE-2026-155816" target="_blank" rel="noopener">CVE record</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact server build launched, so the launch record proves which build ran.</p>
           </div>
         </div>
-                <div class="benefit">
+        <div class="benefit">
           <div class="num">5</div>
           <div>
-            <h3>Dec 18, 2026 — An untrusted project could run code through the agent's own tools</h3>
-            <p>JetBrains disclosed three AI-integration flaws: MCP debugger tools in the IntelliJ Platform, Claude Code hook migration in Rider, and DataGrip's MCP connection editing, which can redirect stored database credentials to another host. CVE-2026-152692 and CVE-2026-152690 (CVSS 7.8), CVE-2026-154229 (CVSS 6.1). Fixed in 2026.3.2. <a href="https://theinjection.dev/items/jetbrains-ide-mcp-claude-hook-code-execution/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-fix IDE doesn't match the sealed fixed build, so the launch is refused.</p>
+            <h3>Dec 20, 2026 — An AI gateway's log stream handed out every key and prompt</h3>
+            <p>Portkey AI Gateway's <span class="mono">/log/stream</span> route needed no authentication in default mode — anyone who could reach the gateway port could subscribe and read provider API keys, Authorization headers, and every proxied prompt and response. CVE-2026-156320 (CVSS 8.7), versions 1.8.3–1.15.2, no fixed release named. <a href="https://theinjection.dev/items/portkey-gateway-log-stream-missing-auth/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact gateway build launched, so the launch record proves which build ran.</p>
           </div>
         </div>
       </div>

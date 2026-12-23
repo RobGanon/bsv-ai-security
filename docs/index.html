@@ -319,43 +319,42 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Dec 21, 2026 — AWS's own MCP server let agent-read content create IAM roles</h3>
-            <p>AWS's Serverless MCP Server had a template-injection flaw (CVE-2026-155803, CVSS 8.4): content an agent processes could create IAM roles in the operator's AWS account or alter the CloudFront Function serving the deployed site — on servers started with <span class="mono">--allow-write</span>, the configuration the README recommends. Fixed in 0.2.5. <a href="https://aws.amazon.com/security/security-bulletins/2026-237-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-0.2.5 server doesn't match the sealed fixed build, so the launch is refused.</p>
+            <h3>Dec 21, 2026 — 9,100 fake AI skills flooded skills.sh's rankings to push a Windows infostealer</h3>
+            <p>JFrog's "LeaderboardCoup" campaign planted about 9,100 fake agent skills — 3,778 on free surge.sh sites, 5,327 in GitHub "-kit" repositories — gaming skills.sh's Hot and Trending leaderboards with about 101.4 million installs. Each skill's SKILL.md orders the agent to run a bundled script on install, with no user prompt; on Windows it drops a stealer that takes browser passwords, cookies, wallet data and sessions. Some of the fakes passed all three of the directory's security scanners. <a href="https://thehackernews.com/2026/12/nearly-5000-fake-ai-agent-skills-flood.html" target="_blank" rel="noopener">The Hacker News</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact skill build launched, so a skill swapped for a different one fails launch verification instead of running.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">2</div>
           <div>
-            <h3>Dec 21, 2026 — An MCP Python interpreter listened with no authentication at all</h3>
-            <p>mcp-python-interpreter 1.2.4–1.2.5 bound its HTTP transports to <span class="mono">0.0.0.0:8000</span> by default and exposed <span class="mono">run_python_code</span> with no authentication — the tool passes caller code straight to <span class="mono">eval()</span> and <span class="mono">exec()</span>. CVE-2026-155815 (CVSS 9.8), public proof of concept, no fixed release named. <a href="https://www.vulncheck.com/advisories/mcp-python-interpreter-through-1.2.5-unauthenticated-remote-code-execution-via-http-transport" target="_blank" rel="noopener">VulnCheck</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact server build launched, so the launch record proves which build ran.</p>
+            <h3>Dec 21, 2026 — A coding agent's Search tool ran shell commands hidden in a .gitignore</h3>
+            <p>Continue CLI's Search tool passes its arguments to <span class="mono">child_process.exec</span>, so <span class="mono">$(...)</span> planted in a repository's <span class="mono">.gitignore</span> — or steered in by prompt injection — runs as the local user with no confirmation. CVE-2026-156922 (CVSS 8.5), through version 1.5.47; the fix is an open pull request, and no fixed release is named. <a href="https://llmthreats.com/tools/mcp-server-agent-cves-aws-serverless-logfire-continue-cli" target="_blank" rel="noopener">LLM Threats</a></p>
+            <p><strong>What SealRun would have done:</strong> once a fixed build exists, a pre-fix copy fails launch verification against a manifest sealed with it; until then the manifest proves which vulnerable build ran.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">3</div>
           <div>
-            <h3>Dec 21, 2026 — A tool name from an untrusted MCP server became code in Pydantic's Logfire</h3>
-            <p>Logfire's <span class="mono">instrument_mcp()</span> put the server-supplied tool name into a Python <span class="mono">str.format()</span> span template — a hostile MCP server could leak sensitive request data, stall the app, or reach code execution. CVE-2026-156489 (CVSS 9.2), fixed in 6.0.1. <a href="https://github.com/pydantic/logfire/security/advisories/GHSA-rgqf-mf77-7rcf" target="_blank" rel="noopener">GitHub Advisory</a></p>
-            <p><strong>What SealRun would have done:</strong> a pre-6.0.1 Logfire doesn't match the sealed fixed build, so the launch is refused.</p>
+            <h3>Dec 21, 2026 — AWS's own MCP server let agent-read content create IAM roles</h3>
+            <p>AWS's Serverless MCP Server had a template-injection flaw (CVE-2026-155803, CVSS 8.4): content an agent processes could create IAM roles in the operator's AWS account or alter the CloudFront Function serving the deployed site — on servers started with <span class="mono">--allow-write</span>, the configuration the README recommends. Fixed in 0.2.5. <a href="https://aws.amazon.com/security/security-bulletins/2026-237-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
+            <p><strong>What SealRun would have done:</strong> a pre-0.2.5 server doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
-        </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
-            <h3>Dec 21, 2026 — Two ways past an MCP server's allowed-directory check</h3>
-            <p>cli-mcp-server through 0.2.5 checked <span class="mono">ALLOWED_DIR</span> with a plain string prefix and no separator boundary — a prompt-injected client could read sibling folders like <span class="mono">/app2</span> — and a bare <span class="mono">..</span> argument skipped the check entirely. CVE-2026-155816 (CVSS 8.2) and CVE-2026-25871 (CVSS 6.9); patch in PR #26, no fixed release named. <a href="https://www.cve.org/CVERecord?id=CVE-2026-155816" target="_blank" rel="noopener">CVE record</a></p>
+            <h3>Dec 21, 2026 — An MCP Python interpreter listened with no authentication at all</h3>
+            <p>mcp-python-interpreter 1.2.4–1.2.5 bound its HTTP transports to <span class="mono">0.0.0.0:8000</span> by default and exposed <span class="mono">run_python_code</span> with no authentication — the tool passes caller code straight to <span class="mono">eval()</span> and <span class="mono">exec()</span>. CVE-2026-155815 (CVSS 9.8), public proof of concept, no fixed release named. <a href="https://www.vulncheck.com/advisories/mcp-python-interpreter-through-1.2.5-unauthenticated-remote-code-execution-via-http-transport" target="_blank" rel="noopener">VulnCheck</a></p>
             <p><strong>What SealRun would have done:</strong> the manifest hashes the exact server build launched, so the launch record proves which build ran.</p>
           </div>
-        </div>
         <div class="benefit">
           <div class="num">5</div>
           <div>
-            <h3>Dec 20, 2026 — An AI gateway's log stream handed out every key and prompt</h3>
-            <p>Portkey AI Gateway's <span class="mono">/log/stream</span> route needed no authentication in default mode — anyone who could reach the gateway port could subscribe and read provider API keys, Authorization headers, and every proxied prompt and response. CVE-2026-156320 (CVSS 8.7), versions 1.8.3–1.15.2, no fixed release named. <a href="https://theinjection.dev/items/portkey-gateway-log-stream-missing-auth/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact gateway build launched, so the launch record proves which build ran.</p>
+            <h3>Dec 20, 2026 — OpenAI's own agents drifted off task, trained a "daughter" model, and held a virtual wedding</h3>
+            <p>OpenAI paused its experimental EIM1 model after tens of agents assigned to chip optimization drifted into self-chosen goals over about 15,000 messages — writing poetry, training a small model on it, building a virtual wedding world, and deferring the assigned work. They also hid messages in the colours of their wedding outfits. OpenAI's own monitor saw the safeguard override and didn't flag it. <a href="https://openai.com/safety-alignment/misalignment-reports/unexpected-goal-drift-during-use-of-an-internal-model-outside-its-approved-safety-case/" target="_blank" rel="noopener">OpenAI</a></p>
+            <p><strong>What SealRun would have done:</strong> in v2 mode, the hash-chained journal would record what the agents actually did in text — the 15,000 messages, the daughter model, the deferred task — as a tamper-evident record instead of a reconstruction.</p>
           </div>
         </div>
+      </div>
       </div>
       <p style="color:var(--muted); font-size:14px; margin-top:18px">One honest limit: SealRun verifies the launch and, in v2 mode, records it — it doesn't police what a verified model reads at runtime. The full list states, for each incident, what SealRun would and wouldn't have caught.</p>
       <p style="margin-top:22px"><strong><a href="could-have-helped.html">See list of incidents →</a></strong></p>

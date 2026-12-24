@@ -339,6 +339,7 @@
             <p>AWS's Serverless MCP Server had a template-injection flaw (CVE-2026-155803, CVSS 8.4): content an agent processes could create IAM roles in the operator's AWS account or alter the CloudFront Function serving the deployed site — on servers started with <span class="mono">--allow-write</span>, the configuration the README recommends. Fixed in 0.2.5. <a href="https://aws.amazon.com/security/security-bulletins/2026-237-aws/" target="_blank" rel="noopener">AWS Security Bulletin</a></p>
             <p><strong>What SealRun would have done:</strong> a pre-0.2.5 server doesn't match the sealed fixed build, so the launch is refused.</p>
           </div>
+        </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
@@ -346,6 +347,7 @@
             <p>mcp-python-interpreter 1.2.4–1.2.5 bound its HTTP transports to <span class="mono">0.0.0.0:8000</span> by default and exposed <span class="mono">run_python_code</span> with no authentication — the tool passes caller code straight to <span class="mono">eval()</span> and <span class="mono">exec()</span>. CVE-2026-155815 (CVSS 9.8), public proof of concept, no fixed release named. <a href="https://www.vulncheck.com/advisories/mcp-python-interpreter-through-1.2.5-unauthenticated-remote-code-execution-via-http-transport" target="_blank" rel="noopener">VulnCheck</a></p>
             <p><strong>What SealRun would have done:</strong> the manifest hashes the exact server build launched, so the launch record proves which build ran.</p>
           </div>
+        </div>
         <div class="benefit">
           <div class="num">5</div>
           <div>
@@ -354,7 +356,6 @@
             <p><strong>What SealRun would have done:</strong> in v2 mode, the hash-chained journal would record what the agents actually did in text — the 15,000 messages, the daughter model, the deferred task — as a tamper-evident record instead of a reconstruction.</p>
           </div>
         </div>
-      </div>
       </div>
       <p style="color:var(--muted); font-size:14px; margin-top:18px">One honest limit: SealRun verifies the launch and, in v2 mode, records it — it doesn't police what a verified model reads at runtime. The full list states, for each incident, what SealRun would and wouldn't have caught.</p>
       <p style="margin-top:22px"><strong><a href="could-have-helped.html">See list of incidents →</a></strong></p>

@@ -4,7 +4,63 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23).
+
+---
+
+## 63. Google's own agent mesh let a caller sidestep the policy checks that bound its agents — five ways
+
+**Date:** Dec 23, 2026 (CVE records published Dec 23; fixed in 0.3.0)
+
+**What happened:** Google published five CVEs in Agent Mesh (github.com/google/agentmesh), its platform for running agents behind policy enforcement, versions v0.1.0-rc.9 through v0.2.0, all fixed in v0.3.0. CVE-2026-158226 (CVSS 8.6): if a request carries a non-empty X-Mesh-Mcp-Tool header, the node skips inspecting the JSON-RPC request body and checks allowed_tools against the header value — so a caller holding a task-attenuated Biscuit restricted to certain tools can set the header to an allowed tool while invoking a disallowed one in the body. CVE-2026-158227 (CVSS 7.6): the policy point parsed JSON-RPC with Go's case-insensitive encoding/json and forwarded the raw bytes to the backend, so duplicate or differently cased keys let it authorize one tool while a case-sensitive backend executed another. CVE-2026-158228 (CVSS 7.1): unauthenticated upstream credential exposure on agentmesh-node endpoints. CVE-2026-158229 (CVSS 8.6): the control plane's POST /sts/token accepted a caller-supplied audience verbatim when an egress destination pinned none, so an enrolled node could mint a signed border JWT accepted by another destination's cloud IAM trust policy, bypassing served_by, task attenuation and standing policy for that destination. CVE-2026-158230 (CVSS 7.6): the same handler ignored storage errors when reading egress destinations and failed open, skipping both checks. No exploitation has been reported and no public exploit is known.
+
+**Source:** Verisq — https://www.verisq.ai/cve-feed/cve/CVE-2026-158226
+
+**How SealRun helps:** This is the agent-governance case — the same family as Loom (#32) and LiteLLM (#42), except the boundary that failed is the policy layer inside Google's own agent mesh: the checks that were supposed to confine an agent to its allowed tools took the caller's word for which tool it was calling. The manifest hashes the exact Agent Mesh build launched, so a pre-0.3.0 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaws themselves. A sealed-but-vulnerable mesh is faithfully launched — SealRun proves which build ran, it doesn't enforce allowed_tools or read the JSON-RPC body the way the backend does. The policy bypass happens inside the running platform, outside a sealed agent launch.
+
+---
+
+## 64. A PewDiePie agent's morning check-in could turn an RSS headline into a shell command — no stable patch yet
+
+**Date:** Dec 23, 2026 (Tom's Hardware Dec 23; Endor Labs audit)
+
+**What happened:** Endor Labs researcher Peyton Kennedy audited Odysseus, the open-source AI agent and workspace created by PewDiePie (Felix Kjellberg), which passed 96,541 GitHub stars by Dec 23. The critical finding, GHSA-hgm4-3pg8-wf52, is in the scheduled check-in feature (src/task_scheduler.py): it dumps Miniflux RSS headlines and URLs, CalDAV invitation summaries and locations, and up to 3,000 characters of external MCP server output verbatim into the prompt, then runs it unattended with shell, Python, file and email tools available — a zero-click indirect prompt injection to arbitrary command execution. In Endor Labs' proof of concept, an attacker plants instructions in an RSS headline or calendar invite telling the agent to run a shell command or read .env and email secrets out through the victim's own inbox. A second flaw, GHSA-fhqp-jwrr-q4p5 (moderate), is stored cross-site scripting: AI-generated document titles are inserted unescaped into tabBar.innerHTML in shared documents, and Endor Labs called an XSS-to-shell jump through the editor's /api/shell/exec calls plausible but unverified. The fix, PR #7465, merged to dev Dec 11 and shipped as interim tag v1.0.4-dev.s1 on Dec 15 (block_all_tools=True, trusted and untrusted content separated) — but stable main (9d0d372), 1.0.3 and :latest were still unpatched as of Dec 23, with the stable patch waiting on the project's Harness V2 integration. No exploitation has been reported.
+
+**Source:** Tom's Hardware — https://www.tomshardware.com/tech-industry/artificial-intelligence/pewdiepies-uncensored-odysseus-ai-agent-hit-by-critical-prompt-injection-flaw-rss-headlines-and-calendar-invites-can-execute-malicious-commands-with-no-stable-patch-yet
+
+**How SealRun helps:** This is the prompt-injection case with the schedule as the victim — the same family as the OpenClaw email (#21) and Copilot ReLeak (#46), except the poisoned text arrives through the agent's own morning check-in, unattended, and the agent holds shell, Python, file and email tools. The manifest hashes the exact Odysseus build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build; until a stable fix ships, the manifest proves which unpatched build ran. In v2 mode, the journal records the sealed launch and the agent's exit — so what the agent was told to do by an RSS headline is provable from the record instead of reconstructed afterwards.
+
+**What it would NOT have caught:** The injection itself. A sealed-but-vulnerable Odysseus is faithfully launched — SealRun proves which build ran, it doesn't separate the RSS headline from the instruction, and it doesn't police what a verified agent does with the tools it holds. The hostile text arrived inside feeds and invites the agent was supposed to read, and the check-in runs with no human watching.
+
+---
+
+## 65. Any registered user of a one-mcp proxy could read the keys behind every MCP server it fronts
+
+**Date:** Dec 23, 2026 (VulnCheck published CVE-2026-159135 Dec 23)
+
+**What happened:** CVE-2026-159135 (CVSS 7.1) is a missing-authorization flaw in one-mcp, a reverse proxy that puts many MCP servers behind one endpoint. Its GET /api/mcp_market/installed route returns the full records of installed MCP services, and its registration in api-router.go leaves out the AdminAuth() check that guards comparable routes — so any logged-in account can read the default_envs_json, headers_json and args_json fields, which hold the API keys, bearer tokens and passwords an administrator configured for the proxied servers. Registration is open and needs no email verification, so an attacker can create the account the attack requires. Versions 1.0.13 and earlier are affected; the fix is commit 905de3f, not yet in a tagged release (newest tag v1.0.13, September 2026). The flaw had been public in the project's GitHub issue 25 since Nov 21, and the maintainer closed it as fixed on Dec 23. No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/one-mcp-market-credential-exposure/
+
+**How SealRun helps:** This is the agent-governance case — the same family as Loom (#32) and mcp-context-forge (#57), except the keys on offer are the ones behind every MCP server the proxy fronts, and any account could read them. The manifest hashes the exact one-mcp build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable one-mcp is faithfully launched — SealRun proves which build ran, it doesn't check the admin route's auth. A caller reading the endpoint directly never passes through a sealed agent launch, and a leaked key stays valid until it is rotated.
+
+---
+
+## 66. An agent-memory server got 19 CVEs in one day — eight critical, and no login was needed to rewrite what the agent trusts
+
+**Date:** Dec 22, 2026 (VulnCheck published 19 CVE IDs Dec 22; all already fixed)
+
+**What happened:** VulnCheck, acting as a CVE Numbering Authority, published 19 CVE IDs (CVE-2026-157275 through CVE-2026-157293) for doobidoo's mcp-memory-service, the memory backend for AI agents — eight critical (CVSS 9.3), six high, five moderate. Three of the criticals are missing authentication on the transports themselves: CVE-2026-157276, the SSE transport serving /sse and /messages/ with no API key or OAuth check; CVE-2026-157279, the streamable HTTP entry point ignoring the configured API key and OAuth settings; and CVE-2026-157277, open client registration yielding read-write tokens when no registration key is set. CVE-2026-157278 is a shipped Docker compose file that set MCP_API_KEY to a value the project's own README documents, and CVE-2026-157275 is an OAuth client-credentials grant that issued read-write tokens without checking the client's grant type; the rest include stored cross-site scripting in the web dashboard and cross-site request forgery. An unauthenticated network attacker could read, plant or delete an agent's stored memories — and a planted memory comes back later as something the agent trusts. All 19 were already fixed in releases published before the IDs were issued (fixes in 11.8.2 through 13.6.0; 14.0.0 is current, shipped Dec 22). No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/mcp-memory-service-december-cve-wave/
+
+**How SealRun helps:** This is the agent-memory case — the follow-on to #50, except the hole is the transports themselves: no login at all was needed to read, plant or delete the memories the agent trusts. The manifest hashes the exact memory-server build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaws themselves. A sealed-but-vulnerable memory service is faithfully launched — SealRun proves which build ran, it doesn't authenticate callers or bind the server to loopback. And a planted memory is the agent's own trusted context: the launch gate hashes the server build, not the contents of its stores, so a poisoned memory looks identical to a genuine one at launch.
 
 ---
 
@@ -878,12 +934,12 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all sixty-two
+## The pattern across all sixty-six
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36, 48, 58, 61):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55 and 59, no fixed release is named at all. SealRun's launch verification catches the mismatch.
-- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37, 45, 46, 47, 51, 59):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
-- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39, 43, 56, 59, 62):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 63, 64, 65, 66):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55 and 59, no fixed release is named at all — and for 64 and 65 the fix exists only as a development build or an untagged commit. SealRun's launch verification catches the mismatch.
+- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37, 45, 46, 47, 51, 59, 64):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
+- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39, 43, 56, 59, 62, 63, 64):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10, 62):** when chain of thought is unfaithful, the launch record is the layer that still holds. In v2 mode, SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.
 
 *SealRun proves what launched and, in v2 mode, records the sealed launch and the agent's exit — not what it thought in vectors, and not what happened at runtime after launch.*

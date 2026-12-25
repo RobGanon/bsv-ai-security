@@ -314,6 +314,9 @@
         <p class="sec-label">The big companies</p>
         <h2 id="companies-h">The companies with the most to spend on this don't have it either</h2>
         <p><strong>Google</strong> — its own Agent Mesh, the platform that runs agents behind policy enforcement, shipped five flaws (CVE-2026-158226–158230) that let a caller sidestep the checks bounding agents to their allowed tools, mint tokens for destinations it wasn't granted, and fail open on egress policy. All fixed in 0.3.0 (incident #63).</p>
+        <p><strong>Google</strong> — again: its MCP Toolbox for Databases (0.31.0–1.14.0) skipped the JWT issuer check, so a token from another issuer sharing the same signing keys could call tools marked authRequired — the second auth bypass in the same tool in nine days (incident #69).</p>
+        <p><strong>IBM</strong> — its ContextForge MCP Gateway carried 11 advisories for cross-tenant authorization flaws, the worst letting any authenticated user invoke another tenant's private A2A agent with that tenant's stored credential. All fixed in 1.1.3 (incident #70).</p>
+        <p><strong>MongoDB</strong> — its MCP Server kept one shared export store on its HTTP transport, so any connected client could read another client's exports, including from databases it holds no credentials for. Fixed in 3.6.0 (incident #71).</p>
       </div>
     </section>
 
@@ -328,41 +331,41 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Dec 23, 2026 — A PewDiePie agent's morning check-in could turn an RSS headline into a shell command</h3>
-            <p>Endor Labs found Odysseus — the open-source AI agent from PewDiePie, with 96,541 GitHub stars — dumps RSS headlines, calendar invites and MCP server output verbatim into the prompts for its unattended scheduled check-ins, which run with shell, Python, file and email tools. An attacker can plant instructions in a feed headline or an invite and get arbitrary commands run with zero clicks. The fix exists only in a development build (1.0.4-dev.s1); the stable release is still unpatched. <a href="https://www.tomshardware.com/tech-industry/artificial-intelligence/pewdiepies-uncensored-odysseus-ai-agent-hit-by-critical-prompt-injection-flaw-rss-headlines-and-calendar-invites-can-execute-malicious-commands-with-no-stable-patch-yet" target="_blank" rel="noopener">Tom's Hardware</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact Odysseus build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build; until a stable fix ships, the manifest proves which unpatched build ran.</p>
+            <h3>Dec 24, 2026 — A web page could rebind its way into an agent runtime's MCP tools</h3>
+            <p>CVE-2026-159434 (CVSS 7.6): OpenClaw mcporter's HTTP bridge routes <span class="mono">/mcp</span> requests without checking Host or Origin headers and without authentication, so a malicious website can use DNS rebinding to call the bridged MCP tools with arbitrary arguments — reading and writing files. Only the HTTP transport is exposed; the fix is 0.20.1. <a href="https://theinjection.dev/items/mcporter-serve-http-dns-rebinding/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact mcporter build launched, so a pre-0.20.1 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">2</div>
           <div>
-            <h3>Dec 23, 2026 — Any registered user of a one-mcp proxy could read the keys behind every MCP server it fronts</h3>
-            <p>CVE-2026-159135 (CVSS 7.1): one-mcp's <span class="mono">GET /api/mcp_market/installed</span> route returns the full records of installed MCP services — including the API keys, bearer tokens and passwords configured for every proxied server — to any logged-in account, because the route skips the admin check that guards comparable routes. Registration is open with no email verification. The fix is a commit, not yet in a tagged release. <a href="https://theinjection.dev/items/one-mcp-market-credential-exposure/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact one-mcp build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build.</p>
+            <h3>Dec 24, 2026 — Four AI nodes in n8n sent the host's OpenAI secrets to any server a user named</h3>
+            <p>CVE-2026-159204 (CVSS 7.1): four nodes in n8n's LangChain integration skip the guards that keep host headers off outbound requests, so the host's <span class="mono">OPENAI_CUSTOM_HEADERS</span> secrets and OpenAI organization and project identifiers go to whatever base URL a low-privileged user sets. Fixed in 2.50.19, 3.7.5 and 3.8.1. <a href="https://theinjection.dev/items/n8n-langchain-host-header-disclosure/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact n8n build launched, so a pre-fix copy fails launch verification against a manifest sealed with a fixed build.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">3</div>
           <div>
-            <h3>Dec 22, 2026 — An agent-memory server got 19 CVEs in one day, eight critical — no login needed to rewrite what the agent trusts</h3>
-            <p>VulnCheck published 19 CVE IDs for doobidoo's mcp-memory-service. Three of the criticals are missing authentication on the transports themselves: the SSE and HTTP entry points serve every MCP tool with no API key or OAuth check, and open client registration yields read-write tokens. An unauthenticated attacker could read, plant or delete an agent's stored memories — and a planted memory comes back later as something the agent trusts. All 19 were already fixed in earlier releases. <a href="https://theinjection.dev/items/mcp-memory-service-december-cve-wave/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact memory-server build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build.</p>
+            <h3>Dec 23, 2026 — Google's MCP Toolbox had a second auth bypass — a token from another issuer passed as its own</h3>
+            <p>CVE-2026-158188 (CVSS 7.6): Google MCP Toolbox for Databases 0.31.0–1.14.0 checks a JWT's signature and audience but skips the issuer claim, so a valid token from a different issuer sharing the same signing keys can call tools marked <span class="mono">authRequired</span>. Fixed in 1.15.0 — the second auth bypass in the same tool in nine days. <a href="https://theinjection.dev/items/google-mcp-toolbox-issuer-confusion/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact Toolbox build launched, so a pre-1.15.0 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
-            <h3>Dec 21, 2026 — 9,100 fake AI skills flooded skills.sh's rankings to push a Windows infostealer</h3>
-            <p>JFrog's "LeaderboardCoup" campaign planted about 9,100 fake agent skills — 3,778 on free surge.sh sites, 5,327 in GitHub "-kit" repositories — gaming skills.sh's Hot and Trending leaderboards with about 101.4 million installs. Each skill's SKILL.md orders the agent to run a bundled script on install, with no user prompt; on Windows it drops a stealer that takes browser passwords, cookies, wallet data and sessions. Some of the fakes passed all three of the directory's security scanners. <a href="https://thehackernews.com/2026/12/nearly-5000-fake-ai-agent-skills-flood.html" target="_blank" rel="noopener">The Hacker News</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact skill build launched, so a skill swapped for a different one fails launch verification instead of running.</p>
+            <h3>Dec 23, 2026 — IBM's gateway carried 11 advisories for cross-tenant flaws — any user could invoke another tenant's private agent</h3>
+            <p>CVE-2026-133123 (CVSS 8.2) is the worst of 11 advisories for IBM ContextForge MCP Gateway: the gateway checks that a caller is authenticated but not that the A2A agent it names belongs to them, so any authenticated user could invoke another tenant's private agent with that tenant's stored credential. All fixed in 1.1.3. <a href="https://theinjection.dev/items/ibm-contextforge-december-bulletin-wave/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact gateway build launched, so a pre-1.1.3 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">5</div>
           <div>
-            <h3>Dec 21, 2026 — A coding agent's Search tool ran shell commands hidden in a .gitignore</h3>
-            <p>Continue CLI's Search tool passes its arguments to <span class="mono">child_process.exec</span>, so <span class="mono">$(...)</span> planted in a repository's <span class="mono">.gitignore</span> — or steered in by prompt injection — runs as the local user with no confirmation. CVE-2026-156922 (CVSS 8.5), through version 1.5.47; the fix is an open pull request, and no fixed release is named. <a href="https://llmthreats.com/tools/mcp-server-agent-cves-aws-serverless-logfire-continue-cli" target="_blank" rel="noopener">LLM Threats</a></p>
-            <p><strong>What SealRun would have done:</strong> once a fixed build exists, a pre-fix copy fails launch verification against a manifest sealed with it; until then the manifest proves which vulnerable build ran.</p>
+            <h3>Dec 23, 2026 — One HTTP client could read another client's exports from MongoDB's MCP server</h3>
+            <p>CVE-2026-159017 (CVSS 7.1): MongoDB MCP Server kept one shared export store on its HTTP transport, so any connected client could list and read exports another client made — including from databases it holds no credentials for. Fixed in 3.6.0. <a href="https://theinjection.dev/items/mongodb-mcp-server-shared-export-read/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact MCP server build launched, so a pre-3.6.0 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
       </div>

@@ -54,13 +54,11 @@ gone — same as losing any private key. Back it up somewhere safe.
 
 ## 3. Fund your address (play money)
 
-The TTN faucet pays 100,000 sats per claim:
+The TTN faucet pays 100,000 sats per claim. Claim it in a browser — the
+faucet now sits behind a captcha, so the old `curl` claim no longer works:
 
-```sh
-curl -s -X POST https://faucet-ttn.bsvblockchain.tech/api/claim \
-  -H 'Content-Type: application/json' \
-  -d '{"address":"YOUR_ADDRESS_FROM_STEP_2","network":"ttn"}'
-```
+1. Open https://faucet-ttn.bsvblockchain.tech/faucet
+2. Paste your address from step 2, complete the captcha, and claim.
 
 It returns the payout txid. Note the txid and the vout that paid your address
 (usually vout 0 or 1 — check the tx on the explorer, see step 8).
@@ -73,11 +71,18 @@ The builder side never touches your key — export refuses to run if
 ```sh
 python3 -m sealrun.cli publish \
   --journal demo.jsonl --anchor-record demo-anchors.json \
+  --manifest state/manifest.signed.json --public-key keys/public.pub \
   --export-unsigned unsigned.hex \
   --funding-txid <faucet payout txid> --funding-vout <vout> \
   --change-address <your address> --fee-sats 500 \
   --mode once --network testnet
 ```
+
+The `--manifest` / `--public-key` pair is required: the journal carries a
+manifest acceptance, and publish refuses to anchor an accepted prefix without
+re-verifying the signed manifest against its public key. These are the signed
+manifest and public key from the manual test's manifest steps
+(`state/manifest.signed.json`, `keys/public.pub`).
 
 It prints the cross-checks: `unsigned_txid`, the payload (head hash, sequence
 range, previous txid), fee, change address, funding outpoint. Confirm the head
@@ -92,8 +97,13 @@ refused before any credential prompt:
 python3 -m sealrun.cli signer expect --config signer-config.json \
   --prev-txid 0000000000000000000000000000000000000000000000000000000000000000 \
   --utxo-txid <faucet payout txid> --utxo-vout <vout> --utxo-value 100000 \
-  --expected-payload <payload hex printed by the export>
+  --expected-payload $(python3 -c "import json; print(json.load(open('demo-anchors.json'))['anchors'][-1]['payload_hex'])")
 ```
+
+Take the payload hex from the anchor-record file step 4 wrote
+(`demo-anchors.json`) — don't retype it from the terminal output. A
+hand-typed copy is easy to get the wrong length, and the signer refuses a
+payload that doesn't match the export.
 
 (The prev-txid is all zeros here because this is your first anchor — a
 genesis anchor. Later anchors chain to the previous anchor's txid.)
@@ -135,6 +145,7 @@ your authenticator app. It prints `SIGNED_TX_HEX=...` — save that value to
 ```sh
 python3 -m sealrun.cli publish \
   --journal demo.jsonl --anchor-record demo-anchors.json \
+  --manifest state/manifest.signed.json --public-key keys/public.pub \
   --funding-txid <faucet payout txid> --funding-vout <vout> \
   --change-address <your address> --fee-sats 500 \
   --broadcast-signed signed.hex \

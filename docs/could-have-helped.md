@@ -4,7 +4,49 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23). Entries 73–79 added Dec 25, 2026 (November 2026 backfill).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23, 67–72 Dec 24, 80–82 Dec 25). Entries 73–79 added Dec 25, 2026 (November 2026 backfill).
+
+---
+
+## 80. An agent's fetch tool followed a redirect to the cloud metadata address — and handed back the instance's credentials
+
+**Date:** Dec 25, 2026 (CVE-2026-159632 published Dec 25; fixed in 0.7.1, released Sep 21)
+
+**What happened:** CVE-2026-159632 (CVSS 4.0 8.3) is a server-side request forgery flaw (CWE-918) in @yawlabs/fetch-mcp, an MCP server that fetches web pages for AI agents and blocks requests to private addresses. Versions 0.3.0 through 0.7.0 checked the first address for private targets but skipped that check when a redirect pointed at a literal IP address — so a page the agent was asked to fetch, or a prompt injection that chose the URL, could redirect the fetch tool to loopback, a private network address, or a cloud metadata address, and the response came back to the caller. On a cloud machine that can expose instance credentials. Version 0.7.1 runs the full check on every redirect hop, and also stops the model alone from switching the private-host guard off. No exploitation has been reported.
+
+**Source:** GitHub Advisory — https://github.com/YawLabs/fetch-mcp/security/advisories/GHSA-5rr2-84x3-mw4g
+
+**How SealRun helps:** This is the prompt-injection case with the fetch as the victim — the same family as the AWS deployment tool (#51), except the poisoned content doesn't write anything: it just points the agent's fetch at an address the server was supposed to refuse, and the server hands the reply back. The manifest hashes the exact fetch-mcp build launched, so a pre-0.7.1 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The redirect itself. A sealed-but-vulnerable fetch-mcp is faithfully launched — SealRun proves which build ran, it doesn't check where a redirect points. The hostile page is one the agent was supposed to fetch, and the metadata reply comes back through the tool the operator chose to give it — and a leaked cloud credential stays valid until it is rotated.
+
+---
+
+## 81. vLLM rendered an MCP server's credentials into the model-visible prompt
+
+**Date:** Dec 24, 2026 (vLLM disclosed GHSA-q476-x8pg-j728 Dec 24; fixed in 0.27.0)
+
+**What happened:** GHSA-q476-x8pg-j728 (CVSS 3.1 7.1) is a credential-exposure flaw in vLLM, the inference server that serves the models agents run. On the non-Harmony Responses API path, `POST /v1/responses` rendered the entire MCP tool object — including transport credentials such as auth headers and tokens — directly into the model-visible prompt, in the tools passed to the chat template. Developers connecting MCP servers to vLLM-served models for agentic coding or tool-calling workflows could have had API keys and auth tokens silently leaked into the model's context, with the risk that the model would disclose those credentials in generated text or tool-call arguments. No special debug configuration was required — any deployment on the affected non-Harmony path was exposed by default. Versions 0.11.1 up to but not including 0.27.0 are affected; the Harmony path is unaffected. The fix in 0.27.0 restricts the non-Harmony renderer to pass only function tools and namespace functions to the chat template, excluding transport credentials entirely. No CVE ID had been assigned as of publication, and no exploitation has been reported.
+
+**Source:** vibecoding.inc — https://vibecoding.inc/articles/vllm-patches-flaw-that-leaked-mcp-transport-credentials-into-the-model-prompt
+
+**How SealRun helps:** This is the trust-boundary case — the same family as Logfire (#53), except the leak is the inference server itself handing the model's own credentials to the model: the thing the operator trusts to serve the model is the thing showing the model its keys. The manifest hashes the exact vLLM build launched, so a pre-0.27.0 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The leak itself. A sealed-but-vulnerable vLLM is faithfully launched — SealRun proves which build ran, it doesn't inspect what the renderer puts in the prompt. The credentials arrive in the model's context at launch time, inside the serving stack itself — and a leaked key stays valid until it is rotated.
+
+---
+
+## 82. A chat-scoped token could read, send and delete the owner's email in Odysseus — the agent's own mail, wide open
+
+**Date:** Dec 23, 2026 (CVE-2026-158951 published Dec 23; fix in interim dev build)
+
+**What happened:** CVE-2026-158951 (CVSS 4.0 8.6, 3.1 8.1) is an incorrect-authorization flaw (CWE-863) in Odysseus through 1.0.3, PewDiePie's open-source AI agent. The legacy /api/email/* routes' helper functions require_owner() and require_user() do not enforce bearer-token scope checks, so API tokens are not limited to their granted scopes. A token scoped only for chat — a low-privilege credential — can read the owner's mailbox via /api/email/list, send email as the owner via /api/email/send, and delete the owner's messages via /api/email/delete/{uid}, remotely over the network. The fix is in GitHub advisory GHSA-xhc2-wjr4-6c3j; The Injection notes the only listed fix is an interim development build, with revoking tokens as the workaround. A second Odysseus flaw the same week, the scheduled check-in prompt injection (#64), is still unpatched on stable too. No exploitation has been reported and no public proof of concept exists. Reported by Aaron Elijah Mars of Aeon; remediation by Alexandre Teixeira.
+
+**Source:** CVE record — https://www.cve.org/CVERecord?id=CVE-2026-158951
+
+**How SealRun helps:** This is the agent-governance case — the follow-on to #64, except the hole is the agent's own email routes: the token that was only supposed to chat could read, send and delete the owner's mail. The manifest hashes the exact Odysseus build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build; until a stable fix ships, the manifest proves which unpatched build ran. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable Odysseus is faithfully launched — SealRun proves which build ran, it doesn't check token scopes on the email routes. A chat token calling the email endpoints directly never passes through a sealed agent launch, and a deleted message stays deleted.
 
 ---
 
@@ -1018,12 +1060,12 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all seventy-two
+## The pattern across all eighty-two
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36, 48, 58, 61):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55, 59 and 72, no fixed release is named at all — and for 64 and 65 the fix exists only as a development build or an untagged commit. SealRun's launch verification catches the mismatch.
-- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37, 45, 46, 47, 51, 59, 64):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
-- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39, 43, 56, 59, 62, 63, 64, 67, 69, 70):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 80, 81, 82):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55, 59 and 72, no fixed release is named at all — and for 64, 65 and 82 the fix exists only as a development build or an untagged commit. SealRun's launch verification catches the mismatch.
+- **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37, 45, 46, 47, 51, 59, 64, 80):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
+- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39, 43, 56, 59, 62, 63, 64, 67, 69, 70, 82):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10, 62):** when chain of thought is unfaithful, the launch record is the layer that still holds. In v2 mode, SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.
 
 *SealRun proves what launched and, in v2 mode, records the sealed launch and the agent's exit — not what it thought in vectors, and not what happened at runtime after launch.*

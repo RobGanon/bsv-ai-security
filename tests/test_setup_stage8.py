@@ -854,3 +854,31 @@ def test_stage8_real_v2_launch_reads_verified_artifact_descriptors(
         "v2_launch",
         "v2_finish",
     ]
+
+
+def test_stage8_save_this_alerts_cover_key_totp_address_and_funding(
+    tmp_path, monkeypatch, capsys
+):
+    """Stages 8–10 print a SAVE THIS alert for every item the user must keep.
+
+    Regression test for the Dec 14 re-test finding: the Stage 8 backup
+    step said only "record where it is backed up" and Rob needed a
+    helper in chat to know what to do. The wizard itself must now say
+    what each item is, how to label/store it, and why it matters.
+    """
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _, _ = _run_stage8_setup(
+        tmp_path, monkeypatch, [*_demo_responses(artifact), *_stage8_responses()]
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert "Continuing sets up a real signing key" in output
+    assert "SAVE THIS — your real private key file" in output
+    assert "SealRun real manifest signing key — key ID" in output
+    assert "SAVE THIS — your signer username and password" in output
+    assert "SAVE THIS — the authenticator entry you just added" in output
+    assert "SAVE THIS — your anchor address" in output
+    assert "SAVE THIS — the faucet payout txid" in output

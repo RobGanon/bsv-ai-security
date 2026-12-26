@@ -987,3 +987,37 @@ def test_stage10_completion_names_the_manual_next_step(
     assert "sealrun anchor" in output
     assert "sealrun anchor-payload" in output
     assert "it is not built yet" not in output
+
+
+def test_stage10_faucet_txid_save_this_alert(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _, _ = _run_stage10_setup(
+        tmp_path, monkeypatch, _full_responses(artifact)
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert "SAVE THIS — the faucet payout txid" in output
+    assert "Stage 11 will ask for it" in output
+
+
+def test_stage10_funding_wait_explains_faucet_first(tmp_path, monkeypatch, capsys):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, seen, calls = _run_stage10_setup(
+        tmp_path,
+        monkeypatch,
+        _full_responses(artifact),
+        stage10_balance=[0, 100_000],
+        stage10_wait="c",
+    )
+
+    assert result == 0
+    assert len(seen["wait"]) == 1
+    assert len(calls) == 2
+    output = capsys.readouterr().out
+    assert "If you have not claimed from the faucet yet" in output
+    assert "Funded: 100,000 sats visible" in output

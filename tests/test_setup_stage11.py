@@ -945,3 +945,24 @@ def test_stage11_uncheckable_funding_stops_resumable(
     assert len(_anchor_events(tmp_path)) == 1
     assert len(_store_records(tmp_path)) == 1
     assert _store_records(tmp_path)[0]["status"] == "broadcast"
+
+
+def test_stage11_save_this_alert_names_anchor_txid_and_explorer(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, ctx = _run_stage11_setup(
+        tmp_path, monkeypatch, _full_responses(artifact)
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    txid = _anchor_detail(tmp_path)["txid"]
+    assert "SAVE THIS — your first anchor" in output
+    assert (
+        "keep this link with your setup notes: "
+        f"https://woc-ttn.bsvblockchain.tech/tx/{txid}"
+    ) in output
+    assert "public proof your journal head is on chain" in output

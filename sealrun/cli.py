@@ -422,6 +422,20 @@ def _setup_progress_failed(stage: str, detail: str) -> None:
     print(f"[✗] {stage} — {detail}", file=sys.stderr)
 
 
+def _print_save_this(item: str, how: str, why: str, *, output_fn=None) -> None:
+    """Print a SAVE THIS alert: what to save, how, and why it matters.
+
+    Plain words, no jargon: the wizard must tell a user with no helper
+    in chat exactly what to keep, how to keep it, and what breaks if
+    they lose it. Two lines per alert. ``output_fn`` defaults to
+    print; the anchor flow passes its own output function so the alert
+    goes where the rest of that flow's output goes.
+    """
+    output = output_fn or print
+    output(f"SAVE THIS — {item}: {how}")
+    output(f"  Why it matters: {why}")
+
+
 def _setup_manual_signing(
     manifest_path: Path,
     signed_manifest_path: Path,
@@ -500,6 +514,12 @@ def _setup_manual_signing(
     ]
     print("Run this existing SealRun command manually:")
     print(" ".join(shlex.quote(part) for part in command))
+    print(
+        "The signing command runs under sudo, which may ask for your "
+        "fingerprint. If the fingerprint times out, sudo asks for your "
+        "password instead — type it in the second terminal and let the "
+        "command finish, then come back here."
+    )
     _setup_progress_waiting(
         progress_number,
         progress_name,
@@ -515,43 +535,70 @@ def _setup_manual_signing(
         )
         return 1
 
-    try:
-        if not signed_manifest_path.is_file():
-            print(
-                f"ERROR: signed manifest was not produced: {signed_manifest_path}",
-                file=sys.stderr,
-            )
+    # The signed file may be missing on the first check: the signing
+    # command in the second terminal may still be waiting on sudo (a
+    # timed-out fingerprint falls back to a password prompt), or it may
+    # never have run. Stopping here would end the run for a fixable
+    # miss, so check again instead — the wizard still never proceeds
+    # without the signed file.
+    signed_manifest = b""
+    while True:
+        problem = None
+        try:
+            if not signed_manifest_path.is_file():
+                problem = "was not produced"
+            else:
+                signed_manifest = signed_manifest_path.read_bytes()
+                if existing_hash is not None and (
+                    hashlib.sha256(signed_manifest).hexdigest() == existing_hash
+                ):
+                    if already_signed:
+                        # Deterministic re-signing of an unchanged manifest
+                        # produces identical bytes: the existing signature already
+                        # covers exactly this manifest, so there is nothing to
+                        # refresh. The mandatory verification after this stage
+                        # still checks the signature and artifact hashes.
+                        print(
+                            "Signed manifest unchanged: it already covers this "
+                            "manifest, so re-signing produces identical bytes. "
+                            "Continuing to verification."
+                        )
+                    else:
+                        problem = "was not refreshed"
+                elif not signed_manifest.strip():
+                    problem = "is empty"
+        except OSError as exc:
+            print(f"ERROR: cannot read signed manifest: {exc}", file=sys.stderr)
             return 1
-        signed_manifest = signed_manifest_path.read_bytes()
-    except OSError as exc:
-        print(f"ERROR: cannot read signed manifest: {exc}", file=sys.stderr)
-        return 1
-    if existing_hash is not None and (
-        hashlib.sha256(signed_manifest).hexdigest() == existing_hash
-    ):
-        if already_signed:
-            # Deterministic re-signing of an unchanged manifest
-            # produces identical bytes: the existing signature already
-            # covers exactly this manifest, so there is nothing to
-            # refresh. The mandatory verification after this stage
-            # still checks the signature and artifact hashes.
-            print(
-                "Signed manifest unchanged: it already covers this "
-                "manifest, so re-signing produces identical bytes. "
-                "Continuing to verification."
-            )
-        else:
-            print(
-                f"ERROR: signed manifest was not refreshed: {signed_manifest_path}",
-                file=sys.stderr,
-            )
-            return 1
-    if not signed_manifest.strip():
+        if problem is None:
+            break
         print(
-            f"ERROR: signed manifest is empty: {signed_manifest_path}",
+            f"ERROR: signed manifest {problem}: {signed_manifest_path}",
             file=sys.stderr,
         )
-        return 1
+        print(
+            "Check the second terminal: did the signing command finish? "
+            "If sudo asked for your fingerprint and timed out, it falls "
+            "back to a password prompt — type your password there and let "
+            "the command finish, then come back here."
+        )
+        try:
+            retry = input(
+                "Press Enter to check again, or type q to stop: "
+            ).strip().lower()
+        except EOFError:
+            print(
+                "Setup stopped: signed manifest was not produced.",
+                file=sys.stderr,
+            )
+            return 1
+        if retry in {"q", "quit", "stop"}:
+            print(
+                "Setup stopped: signed manifest was not produced. "
+                "No verification, launch, or anchoring was run.",
+                file=sys.stderr,
+            )
+            return 1
 
     print(f"Signed manifest received: {signed_manifest_path}")
     print(
@@ -1740,6 +1787,11 @@ def _setup_stage8(
     print("\nThat was a demo with throwaway keys. Set up your real keys now?")
     print("[1] Yes, continue")
     print("[2] Stop here (demo only)")
+    print(
+        "Continuing sets up a real signing key and your first anchor "
+        "on testnet. Stopping leaves you with the demo only — nothing "
+        "real is created."
+    )
     while True:
         try:
             choice = input("Choose [1/2]: ").strip().lower()
@@ -1904,10 +1956,13 @@ def _setup_stage8(
     # terminal scrollback and shell history. Three attempts, then the
     # stage stops fail-closed; re-running setup resumes from the
     # already-generated real keypair.
-    print(
-        f"The real private key lives at {real_private} (mode "
-        f"{private_mode:04o}). SealRun cannot recover it for you: record "
-        "where it is backed up before continuing."
+    _print_save_this(
+        f"your real private key file ({real_private}, mode {private_mode:04o})",
+        "copy it somewhere safe — for example, a secure note in your "
+        f"password manager — and label it \"SealRun real manifest "
+        f"signing key — key ID {key_id}\"",
+        "SealRun cannot recover this key, and you need it every time "
+        "you re-seal after a model or config change.",
     )
     attempts_left = 3
     while True:
@@ -2487,6 +2542,13 @@ def _setup_stage9(report: dict, stop) -> int:
             )
             return stop9(f"signer config could not be created: {exc}")
         stage9["config_status"] = "newly created"
+        _print_save_this(
+            "your signer username and password",
+            "keep them in your password manager.",
+            "every anchor approval asks for them. If you lose them, you "
+            "cannot approve anchors with this signer config — you would "
+            "have to start a new one.",
+        )
 
     # The anchor key file is never read: its presence and permissions
     # are checked from metadata only. A group/world-readable or
@@ -2544,6 +2606,14 @@ def _setup_stage9(report: dict, stop) -> int:
     print(f"Anchor address ({network}): {anchor_address}")
     print(f"Signer config: {config_path}")
     print(f"Anchor key file: {key_path} (the wizard never reads it)")
+    _print_save_this(
+        "your anchor address",
+        f"write down {anchor_address} and label it \"SealRun anchor "
+        f"address ({network})\". Keep the anchor key file ({key_path}) "
+        "safe — SealRun cannot recover it.",
+        "this is the address you send anchor funding to, and the "
+        "address change returns to.",
+    )
 
     # --- TOTP enrollment proof ---
     if _stage9_enrollment_proven(marker_path, config_path, anchor_address):
@@ -2567,6 +2637,12 @@ def _setup_stage9(report: dict, stop) -> int:
         # app-ready form. It is terminal output only, never written to
         # the report, journal, or a log.
         print(_stage9_otpauth_uri(username, secret, digits=digits))
+        _print_save_this(
+            "the authenticator entry you just added",
+            "leave it in your authenticator app — do not delete it.",
+            "its codes approve every anchor. If you lose it, you cannot "
+            "approve anchors with this signer config.",
+        )
         print(
             "Enter one code from your authenticator app to prove the "
             "enrollment. The code is checked, never stored, and the same "
@@ -2988,6 +3064,12 @@ def _setup_stage10(report: dict, stop) -> int:
             "The faucet pays out on Teratestnet, spendable on receipt "
             "— no confirmations to wait for."
         )
+        _print_save_this(
+            "the faucet payout txid",
+            "when the faucet shows it, copy it somewhere you can find "
+            "it — Stage 11 will ask for it.",
+            "it is the only way the wizard finds your funding on chain.",
+        )
     else:
         print(f"\nAnchor address (mainnet): {funding_address}")
         print(
@@ -3056,6 +3138,11 @@ def _setup_stage10(report: dict, stop) -> int:
                 f"funded yet (need at least {_STAGE10_MIN_BALANCE_SATS})."
             )
             stage10["balance_sats"] = balance
+        if network == "testnet":
+            print(
+                "If you have not claimed from the faucet yet, do that in "
+                "your browser first — then choose c to check again."
+            )
         if lookup_failed:
             prompt = (
                 "Check the balance again, confirm in the explorer, "
@@ -3827,6 +3914,13 @@ def _run_anchor_flow(
     output(f"\nAnchored: {txid}")
     output(f"Explorer: {explorer_url}")
     output(f"Journal: {journal_path} (end_seq {payload['end_seq']})")
+    _print_save_this(
+        "your first anchor",
+        f"keep this link with your setup notes: {explorer_url} "
+        f"(txid {txid}).",
+        "this is the public proof your journal head is on chain.",
+        output_fn=output,
+    )
     detail = (
         f"anchored txid {txid} (testnet); explorer {explorer_url}; "
         f"journal {journal_path} end_seq {payload['end_seq']}"
@@ -3992,6 +4086,10 @@ def _setup_stage12(report: dict, stop) -> int:
         "- Manual equivalents of everything the wizard just did: "
         "docs/using-sealrun.md"
     )
+    print("\nKeep safe — SealRun cannot recover these for you:")
+    print(f"- Real private key file: {_STAGE8_PRIVATE_KEY}")
+    print("- Signer username and password, and your authenticator entry.")
+    print(f"- First anchor link: {stage11.get('explorer_url')}")
     stage12["status"] = "complete"
     stage12["detail"] = "summary shown; ongoing rhythm explained"
     _setup_progress_done(

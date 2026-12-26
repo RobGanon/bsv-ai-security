@@ -1,5 +1,9 @@
 # GitHub Pages / Jekyll settings for robganon.github.io/bsv-ai-security.
 #
+# This file lives in docs/ because Pages builds from /docs — a _config.yml
+# at the repo root is outside the build and ignored (proven Dec 17, when
+# PR #191 merged and the live page still rendered the default theme).
+# The `defaults` scope path below is therefore relative to docs/.
 # The landing page (docs/index.html) is a plain static file with no front
 # matter, so Jekyll copies it through untouched. This file exists for one
 # job only: give the incidents list a layout.
@@ -15,7 +19,7 @@
 
 defaults:
   - scope:
-      path: "docs/could-have-helped.md"
+      path: "could-have-helped.md"
     values:
       layout: "incidents"
       title: "Where SealRun could have helped | SealRun"

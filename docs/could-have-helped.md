@@ -8,6 +8,90 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
+## 67. A web page could rebind its way into an agent runtime's MCP tools — no token, no click beyond the visit
+
+**Date:** Dec 24, 2026 (VulnCheck published CVE-2026-159434 Dec 24; fixed in 0.20.1)
+
+**What happened:** CVE-2026-159434 (CVSS 7.6) is an origin validation error (CWE-346) in OpenClaw mcporter, the command-line runtime for MCP servers, versions 0.11.0 before 0.20.1. Its serveHttp() function routes /mcp requests without checking the Host or Origin headers and without requiring authentication, so a malicious website can use DNS rebinding to call the bridged MCP tools with arbitrary arguments, such as reading and writing files. Only operators who start the HTTP transport with `mcporter serve` are exposed, and the listener binds to 127.0.0.1 by default — but a page the operator visits in their own browser reaches it anyway. Fixed in 0.20.1, released Dec 24, which checks the request host and browser origin; forwarded ports return HTTP 403 until the host is allowed with --allow-host. No public exploit and no exploitation has been reported. Reported by Yanchon918s; remediation by Peter Steinberger.
+
+**Source:** The Injection — https://theinjection.dev/items/mcporter-serve-http-dns-rebinding/
+
+**How SealRun helps:** This is the exposed-agent-platform case — the same family as nanobot (#60) and CountBot (#25), except the door is the runtime that bridges MCP servers and the attacker never touches an exposed port. The manifest hashes the exact mcporter build launched, so a pre-0.20.1 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable mcporter is faithfully launched — SealRun proves which build ran, it doesn't validate the bridge's Origin headers. The attacker's page reaches the tools through the operator's own browser, outside a sealed agent launch.
+
+---
+
+## 68. Four AI nodes in n8n sent the host's own OpenAI secrets to whatever server a low-privileged user named
+
+**Date:** Dec 24, 2026 (VulnCheck published CVE-2026-159204 Dec 24)
+
+**What happened:** CVE-2026-159204 (CVSS 7.1) sits in four nodes of n8n's LangChain integration — NVIDIA, Azure AI Foundry, Custom Endpoint and Custom Model Endpoint — which do not apply the withoutHostEnvHeaders and getOpenAiClientIdentity guards. Requests those nodes send therefore still carry the host's OPENAI_CUSTOM_HEADERS values and the OpenAI organization and project identifiers, so an authenticated user who can create a credential and run a workflow sets the base URL to a host they control, and the headers arrive there. Affects n8n >= 2.22.0 < 2.50.19, >= 3.0.0 < 3.7.5 and >= 3.8.0 < 3.8.1; fixed in 2.50.19, 3.7.5 and 3.8.1. Found by Shubham Bhasker. No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/n8n-langchain-host-header-disclosure/
+
+**How SealRun helps:** This is the AI-nodes-as-exfiltration case — the same family as Portkey (#55), except the leak is the nodes themselves sending the host's secrets to an address the workflow author chose. The manifest hashes the exact n8n build launched, so a pre-fix copy fails launch verification against a manifest sealed with a fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The leak itself. A sealed-but-vulnerable n8n is faithfully launched — SealRun proves which build ran, it doesn't strip headers from the nodes' requests. The secrets leave through a workflow the operator's own platform ran, and a leaked key stays valid until it is rotated.
+
+---
+
+## 69. Google's MCP Toolbox had a second auth bypass — a token from another issuer passed as its own
+
+**Date:** Dec 23, 2026 (Google published CVE-2026-158188 Dec 23; fixed in 1.15.0)
+
+**What happened:** CVE-2026-158188 (CVSS 7.6) is an issuer-confusion flaw in Google MCP Toolbox for Databases, versions 0.31.0 through 1.14.0. The generic auth provider checks a JWT's signature and its audience claim but skips the issuer claim when it runs in standard tool-level mode, with mcpEnabled set to false — so where the configured JWKS trusts signing keys shared across several issuers or tenants, a valid token from a different issuer with a matching audience satisfies every remaining check and reaches the /mcp tools/call and /api endpoints, including tools protected by authRequired. The fix shipped in 1.15.0. A second authentication CVE for the same tool, CVE-2026-115487, was published nine days earlier. No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/google-mcp-toolbox-issuer-confusion/
+
+**How SealRun helps:** This is the agent-governance case — the follow-on to the Toolbox's own authRequired bypass (#26), except this time the check that failed is the issuer, not the setting. The manifest hashes the exact Toolbox build launched, so a pre-1.15.0 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable Toolbox is faithfully launched — SealRun proves which build ran, it doesn't check the issuer on a JWT. The token arrives from another issuer the JWKS already trusts, and the call happens inside the running gateway, outside a sealed agent launch.
+
+---
+
+## 70. IBM's gateway carried 11 advisories for cross-tenant flaws — any authenticated user could invoke another tenant's private agent
+
+**Date:** Dec 23, 2026 (11 GitHub Advisory Database entries published Dec 23; all fixed in 1.1.3, released Dec 9)
+
+**What happened:** IBM published security bulletins for ContextForge MCP Gateway on Dec 22, and the GitHub Advisory Database carried 11 of them on Dec 23 — ten rated High, one Moderate — all naming versions 1.0.0 through 1.1.2. Most of the batch is authorization bypass through a user-controlled key (CWE-639): the gateway confirms that a caller is authenticated but not that the A2A agent or team record the caller names belongs to them. Under the worst, CVE-2026-133123 (CVSS 8.2), an authenticated user can invoke another tenant's private A2A agent, so the gateway uses the victim tenant's stored credential and hands back the agent's replies. A separate entry, CVE-2026-141359, covers stored cross-site scripting in the web UI. The v1.1.3 release, published Dec 9, already contains the fixes. No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/ibm-contextforge-december-bulletin-wave/
+
+**How SealRun helps:** This is the agent-governance case — the follow-on to #57, which covered one flaw in the A2A agent update, state and delete routes; this batch adds ten further entries, among them remote account takeover, invocation of another tenant's private A2A agent using that tenant's stored credential, and stored cross-site scripting. The manifest hashes the exact gateway build launched, so a pre-1.1.3 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaws themselves. A sealed-but-vulnerable gateway is faithfully launched — SealRun proves which build ran, it doesn't enforce team scopes. The cross-tenant agent calls happen inside the running platform, outside a sealed agent launch.
+
+---
+
+## 71. One HTTP client could read another client's exports from MongoDB's MCP server — including databases it has no credentials for
+
+**Date:** Dec 23, 2026 (MongoDB published the advisory Dec 23; fixed in 3.6.0, released Dec 15)
+
+**What happened:** CVE-2026-159017 (CVSS 7.1) is a shared-store flaw in MongoDB MCP Server, versions 3.0.0 through 3.5.x on the HTTP transport. Running the server over HTTP puts every connected client on a single store of exported data, so any connected client can list and read exports another client made — MongoDB's proof of concept uses two database users who can each only reach their own database, and user B, who cannot query A's database at all, lists the available resources, finds A's export and reads the documents from it. Fixed in 3.6.0, which scopes exports to the connection that created them. The default stdio transport and versions 2.x and earlier are not affected. No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/mongodb-mcp-server-shared-export-read/
+
+**How SealRun helps:** This is the agent-governance case — the same family as the ContextForge team-scope flaw (#57), except the boundary that failed is the export store itself: one client's data is every client's data. The manifest hashes the exact MCP server build launched, so a pre-3.6.0 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable server is faithfully launched — SealRun proves which build ran, it doesn't scope exports to the connection that created them. A client reading the shared store directly never passes through a sealed agent launch.
+
+---
+
+## 72. One client could answer another client's request on Red Hat's Quarkus MCP server — and no fix exists yet
+
+**Date:** Dec 23, 2026 (Red Hat published CVE-2026-157949 Dec 23; no fixed version published)
+
+**What happened:** CVE-2026-157949 (CVSS 6.5) is a cross-connection response forgery in the Quarkus MCP server (quarkus-mcp-server-core). An MCP server can send requests back to a client — to ask a question or request a model completion — and Red Hat says Quarkus tracks those server-initiated requests with predictable ids and never checks which connection a reply arrives on. A connected client can therefore forge the answer meant for another client, injecting attacker-chosen content into a tool execution or a sampling result. Red Hat rates the flaw Moderate and tracks it as Bugzilla 2605085; no affected version range and no fixed version have been published. Reported by Ugur Celik. No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/quarkus-mcp-cross-connection-forgery/
+
+**How SealRun helps:** This is the agent-governance case — the same family as the MongoDB shared-export flaw (#71), except the confusion is in flight: one client answers a request meant for another, and the agent acts on the forged reply. The manifest hashes the exact MCP server build launched, so the launch record proves which build ran; once a fixed build exists, a pre-fix copy fails launch verification against a manifest sealed with it. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable server is faithfully launched — SealRun proves which build ran, it doesn't check which connection a reply arrived on. And with no fixed version published, the launch gate can only prove the vulnerable build is the one running, not refuse it in favour of a safe one.
+
+---
+
 ## 63. Google's own agent mesh let a caller sidestep the policy checks that bound its agents — five ways
 
 **Date:** Dec 23, 2026 (CVE records published Dec 23; fixed in 0.3.0)
@@ -934,12 +1018,12 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all sixty-six
+## The pattern across all seventy-two
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36, 48, 58, 61):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
-- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 63, 64, 65, 66):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55 and 59, no fixed release is named at all — and for 64 and 65 the fix exists only as a development build or an untagged commit. SealRun's launch verification catches the mismatch.
+- **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55, 59 and 72, no fixed release is named at all — and for 64 and 65 the fix exists only as a development build or an untagged commit. SealRun's launch verification catches the mismatch.
 - **Prompt injection at runtime (1, 5, 6, 12, 14, 15, 16, 28, 33, 37, 45, 46, 47, 51, 59, 64):** SealRun does not stop the trick — but in v2 mode the journal records the sealed launch and the agent's exit, and the manifest rules out a swapped launch.
-- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39, 43, 56, 59, 62, 63, 64):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
+- **Agents acting beyond their brief (2, 8, 9, 11, 18, 30, 34, 39, 43, 56, 59, 62, 63, 64, 67, 69, 70):** the agent does something nobody authorised, faster than a human can watch. In v2 mode, the journal records the sealed launch and the agent's exit; without that record, the operator is left with the agent's own account — which, as Replit showed, can be wrong.
 - **Reasoning you cannot read (10, 62):** when chain of thought is unfaithful, the launch record is the layer that still holds. In v2 mode, SealRun journals the sealed launch and the agent's exit, not thoughts — and that is its honest scope.
 
 *SealRun proves what launched and, in v2 mode, records the sealed launch and the agent's exit — not what it thought in vectors, and not what happened at runtime after launch.*

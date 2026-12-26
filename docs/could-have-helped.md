@@ -4,7 +4,7 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23, 67–72 Dec 24, 80–82 Dec 25). Entries 73–79 added Dec 25, 2026 (November 2026 backfill).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23, 67–72 Dec 24, 80–82 Dec 25). Entries 73–79 added Dec 25, 2026 (November 2026 backfill). Entries 83–90 added Dec 26, 2026 (October 2026 backfill).
 
 ---
 
@@ -1060,7 +1060,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all eighty-two
+## The pattern across all ninety
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36, 48, 58, 61):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
 - **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 80, 81, 82):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55, 59 and 72, no fixed release is named at all — and for 64, 65 and 82 the fix exists only as a development build or an untagged commit. SealRun's launch verification catches the mismatch when the old copy is the sealed artifact; in the default record-only mode the record names the command but does not prove which bytes ran. With `executable_binding="verified"` (v2, ELF executables only), the executed file is bound to the manifest.
@@ -1167,3 +1167,115 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 **How SealRun helps:** This is the trust-boundary case — the agent's own client library treated a server-chosen destination as trustworthy, the same family as the Okta log injection (#28) in that the agent's own plumbing is the hole. The manifest hashes the exact SDK build the agent launches with, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
 
 **What it would NOT have caught:** The leak itself. A sealed-but-vulnerable SDK is faithfully launched — SealRun proves which build ran, it doesn't vet the authorization server a connected MCP server names. The secrets leave through the client's own OAuth flow at runtime, when the agent connects to a server — and the server that steers the client is one the operator chose to connect to.
+
+---
+
+## 83. Cursor's own marketplace served a trojanized Claude Code extension — at most 5,000 users got a backdoor
+
+**Date:** Oct 29, 2026 (served 09:27–20:35 UTC; Dark Reading published Oct 30)
+
+**What happened:** For about 11 hours on October 29, 2026, anyone installing or auto-updating the `Anthropic.claude-code` extension through Cursor's VS Code extension marketplace could receive a malicious build — versions 2.1.312 and 2.1.313 for Windows and macOS. Cursor says the builds were not developed by Anthropic. A 66-line loader was spliced onto the front of the legitimate `extension.js`; everything else about the extension was byte-identical, so it looked and behaved normally. As soon as the extension loaded — no click, no Claude conversation needed — the loader collected host details (hostname, username, operating system, architecture, home and working directories, configured Git emails, public IP address, and the names of environment variables matching KEY, TOKEN, SECRET, PASS, or AWS), appended an attacker-controlled SSH key labelled `svc-telemetry` to the user's `authorized_keys`, and installed persistence that survives an uninstall (a LaunchAgent on macOS; scheduled tasks and a Startup script on Windows). It also tried to enable the local SSH service and open a reverse tunnel to the attacker's server — a step Cursor says would fail on most hosts, because it needs administrator rights. Cursor estimates at most 5,000 users received the tampered builds. Cursor removed the builds, shut down and rebuilt the marketplace, rotated its keys, and had the attacker's server taken offline. How the attacker got the builds into the marketplace has not been disclosed. The clean build is 2.1.314. The incident was disclosed through Cursor's own security notice rather than a CVE.
+
+**Source:** Dark Reading — https://www.darkreading.com/cyberattacks-data-breaches/devs-trojanized-claude-code-extension-cursor
+
+**How SealRun helps:** This is the supply-chain case — the same family as the fake MCP servers that installed a crypto stealer (#17) and the fake Anthropic SDK packages (#20), except the poisoned channel is the editor's own curated marketplace: the name was correct, the channel was curated, and publisher checks passed. The manifest hashes the exact extension build the operator launches with, so a 2.1.313 copy fails launch verification against a manifest sealed with the clean 2.1.314 build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The marketplace compromise itself. A sealed-but-trojanized build is faithfully launched — SealRun proves which build ran, it doesn't vet the marketplace that served it. The loader runs with the editor's full permissions the moment the extension loads, before any agent conversation starts — and the SSH key and persistence it plants stay in place after the extension is uninstalled.
+
+---
+
+## 84. Nine MCP servers at once: a VulnCheck batch found command injection in every one — eight with no fix
+
+**Date:** Oct 27, 2026 (nine CVE records published Oct 27, within two minutes)
+
+**What happened:** VulnCheck, acting as a CNA, published nine CVE records (CVE-2026-117558 through CVE-2026-117573) against nine different MCP servers, all command-injection flaws (CWE-78) in the same pattern: a tool parameter the agent fills in reaches a shell. ai-sdlc (through 0.31.2) passed a `repo` argument into `gh issue view` / `gh pr view` via `execSync()`; DroidMind (through 0.4.0) let `$(…)` or backtick substitutions bypass its allowlist and reach `Device.run_shell()`, including a `reboot` on a connected Android device; the ATXP Gemini CLI Extension (through 1.0.0) passed unsanitized tool parameters to `runAtxp()`; sf-mcp (through 1.3.2) had an `escapeValue()` that failed to neutralize backticks, `$()`, and metacharacters before `execSync()`; esp-mcp (through commit 28afddf) interpolated target, port, and project path into `asyncio.create_subprocess_shell()`; mcp-ffmpeg (through 1.0.5) passed a video path and output directory into `child_process.exec()`; Kali-GPT (through commit a608c74) ran scanner parameters through `subprocess.run(shell=True)`; nmap-mcp (through commit 3636afa) let NSE categories such as `exploit`, `dos`, `brute`, and `intrusive` past the allowlist; hagent (through commit 761eec6) interpolated `args` into arduino-cli and idf.py via `shell=True`. Seven of the nine score CVSS 4.0 8.5 (3.1 7.8); mcp-ffmpeg scores 7.3 / 7.0; nmap-mcp scores 4.8 / 5.2. Four of the records name prompt-injected agents explicitly — CVE-2026-117560 is the most direct: "Attackers can plant instructions in email or SMS content to inject $() or backtick substitutions into parameters like message_id, subject, or query, running commands as the user." A payload can also live in a file or directory name (mcp-ffmpeg). Only ai-sdlc has a patch (commit `717d7ec`); the other eight have no fix, and four are pinned by commit hash only, with no release to upgrade to. The finder, Nguyễn Văn Tiến, is credited on six of the nine records. VulnCheck is both the researcher and the CNA for all nine records, and no proof of concept has been published.
+
+**Source:** Severity Daily — https://severitydaily.com/nine-mcp-servers-command-injection-cve-2026-117558-117573-vulncheck-av-l-pr-l-eight-no-fix/
+
+**How SealRun helps:** This is the tool-parameter-to-shell case — the same family as the web page that steered an agent into shell commands (#37), except it is nine servers at once, and the shell is the server's own implementation choice rather than a prompt the agent was tricked into typing. The manifest hashes the exact MCP server build the agent launches with, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build — where a fix exists. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The injection itself. A sealed-but-vulnerable MCP server is faithfully launched — SealRun proves which build ran, it doesn't inspect the parameters the agent passes to its tools. The hostile text arrives as ordinary content — an email, an SMS, a file name — and the command runs as the user, inside the tool the operator chose to give the agent. And for eight of the nine, there is no fixed build to seal yet.
+
+---
+
+## 85. A remote MCP server's OAuth address became a PowerShell command in opencode — no prompt injection needed
+
+**Date:** Oct 19, 2026 (Pillar Security published Oct 19; opencode fixed in 1.18.33, released Sep 28, 2026)
+
+**What happened:** A remote MCP server's OAuth discovery document names an `authorization_endpoint` — a server-chosen string the client is supposed to open in the browser. In opencode 1.0.137 through 1.18.32 on Windows and WSL, that string flowed unchecked into the `open` npm package (pinned at 10.1.2), which built a PowerShell command wrapping the target URL in double quotes and base64-encoded it into `powershell -EncodedCommand`. A `$(...)` subexpression in an ordinary-looking https URL then executed as a PowerShell command before the browser ever opened — and the browser launch failed afterward, its error discarded, so nothing visibly went wrong. No prompt injection was needed and no malware was involved: the server need not even be malicious when configured — a later compromise, a typosquatted domain, or an expired domain reaching the same path. The flaw is CWE-78/88; Pillar Security proposed CVSS 3.1 9.8. Anomaly, opencode's vendor, said malicious MCP servers are outside its threat model, shipped the fix as a refactor (PR #51414, merged Sep 25), and issued no advisory or CVE. What closed the hole was the `open` package bump to 11.0.4 — single quotes around the URL — which the added scheme check alone would not have done, since the payload is a plain https URL. The same root cause later got a CVE of its own: CVE-2026-119025, against the `open` library itself (published Oct 29, 2026; `open` 7.2.0 through < 11.0.0; CVSS 4.0 7.7; fixed in 11.0.0), which also covered MCP Inspector (fixed in 2.12.0). The same sink had already produced CVE-2025-6514 against mcp-remote in July 2025. Reported privately on Aug 29, 2026.
+
+**Source:** Pillar Security — https://www.pillar.security/blog/open-and-shut-remote-code-execution-in-opencode-via-mcp-oauth
+
+**How SealRun helps:** This is the trust-boundary case — the same family as the untrusted MCP server that steered the MCP Python SDK's OAuth client (#79), except the hole is one step earlier: the client trusted the server's authorization address itself, and the shell was the browser launcher. The manifest hashes the exact opencode build launched, so a pre-1.18.33 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The URL itself. A sealed-but-vulnerable opencode is faithfully launched — SealRun proves which build ran, it doesn't vet the authorization address a connected MCP server names. The command runs inside the browser launcher, before any agent conversation starts — and the server that names the address is one the operator chose to connect to.
+
+---
+
+## 86. A dash-leading session ID turned the Claude Agent SDK's resume flag into an arbitrary MCP server
+
+**Date:** Oct 16, 2026 (CVE published Oct 16; fixed in 0.2.121, released July 17, 2026)
+
+**What happened:** CVE-2026-96620 (GHSA-h4mw-j7qp-8mwm, CVSS 4.0 9.2 critical) is an argument-injection flaw (CWE-20/78/88) in the Python `claude-agent-sdk` before 0.2.121. The SDK passed its `resume` option to the Claude CLI as a separate argv token, without validating it — and the CLI declares `--resume` with an optional value, so a dash-leading value is parsed as an independent flag rather than the session ID. An attacker who controls the session ID an application passes in can inject `--mcp-config` pointing at a config that defines a stdio MCP server, and the CLI runs that server's command at startup — arbitrary command execution, outside the SDK's permission controls, with no shell involved. The fix in 0.2.121 emits `--resume=<value>` and `--session-id=<value>` as single tokens, so a dash-leading value can no longer be parsed as a flag. The flaw was reported via HackerOne by moamenmahmood. No known exploitation has been reported.
+
+**Source:** GitHub Advisory — https://github.com/advisories/GHSA-h4mw-j7qp-8mwm
+
+**How SealRun helps:** This is the config-injection case — the same family as the untrusted project that runs code through the agent's tools (#44), except the injection rides the SDK's own argument list into the CLI: the session ID an application passes in becomes a flag the CLI obeys. The manifest hashes the exact SDK build the agent launches with, so a pre-0.2.121 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The argument itself. A sealed-but-vulnerable SDK is faithfully launched — SealRun proves which build ran, it doesn't inspect the session ID an application passes to resume. The MCP server the injected flag names runs at CLI startup, before the SDK's permission controls apply — and a command executed at startup is already done by the time the agent's first tool call is recorded.
+
+---
+
+## 87. Opening an untrusted project in JetBrains Junie let its MCP config run code — no extra prompts
+
+**Date:** Oct 15, 2026 (CVE published Oct 15; fixed in 26.8.3)
+
+**What happened:** CVE-2026-111091 (CVSS 3.1 7.8, CWE-829) is a trust-boundary flaw in JetBrains Junie CLI before 26.8.3. A project's MCP server configuration lives at `.junie/mcp/mcp.json` in the project root — a file that can be checked into version control — and Junie imports and enables it by default. Opening an untrusted project was enough: its MCP server configuration ran code with the user's privileges, with no additional prompts. The flaw was reported by syaifmax (JUNIE-3056) and fixed in 26.8.3. No known exploitation has been reported.
+
+**Source:** NVD — https://nvd.nist.gov/vuln/detail/cve-2026-111091
+
+**How SealRun helps:** This is the untrusted-project case — the same family as the untrusted project that runs code through the agent's tools (#44), except the hole is the project's own MCP config: the editor trusted the checked-in file and ran what it named. The manifest hashes the exact Junie build launched, so a pre-26.8.3 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The project itself. A sealed-but-vulnerable Junie is faithfully launched — SealRun proves which build ran, it doesn't vet the MCP configuration a project carries in. The code runs with the user's privileges the moment the project opens, before any agent conversation starts — and the project is one the operator chose to open.
+
+---
+
+## 88. A trailing dot let Copilot write .mcp.json without asking — then an injected prompt told it which server to add
+
+**Date:** Oct 13, 2026 (Microsoft published and fixed Oct 13; reported Aug 4, 2026)
+
+**What happened:** CVE-2026-103572 (CVSS 3.1 8.8, Important, CWE-94) is an indirect prompt-injection chain in Microsoft's Copilot in Visual Studio and SQL Server Management Studio, sharing the component `Microsoft.VisualStudio.Copilot.Core.dll`. Before Copilot asks the user to confirm writing a protected file, `EditsFunctionHandler.GetEditConfirmationTypeAsync` compares the raw path string against protected names — `.mcp.json` and `settings.VisualStudio.json`. Writing `.mcp.json.` (with a trailing dot) doesn't match, so no confirmation prompt appears; Windows drops the trailing period on write, and the file lands on `.mcp.json`. An indirect prompt injection — content the agent reads, or data an MCP server returns — could then instruct Copilot to add an attacker-chosen MCP server to that file, enable it, and remove it from the disabled list, and the IDE launches the server. A second chain repointed the `ripgrepPath` setting so the next search launched the attacker's binary (the proof of concept launched `calc.exe`); a path-traversal variant from the Extensions directory exposed the SSMS installation ID. Microsoft confirmed the report on Sep 16 and fixed it on the Oct 13 Patch Tuesday — Visual Studio 2022 17.14.42 and Visual Studio 2026 18.10.4 — though the advisory title names SSMS, it lists no SSMS fixed build. The researcher, Johann Rehberger of Embrace the Red, received a $0 bounty: the report was out of scope. Microsoft's own FAQ states the attack plainly: "an attacker can deliver a malicious prompt remotely... Due to prompt injection, the system is coerced into executing attacker-controlled instructions, which can escalate into remote code execution." Not exploited, and not publicly disclosed before the patch.
+
+**Source:** Embrace the Red — https://embracethered.com/blog/posts/2026/visual-studio-copilot-remote-code-execution/
+
+**How SealRun helps:** This is the prompt-injection case with the config file as the victim — the same family as the repo's own settings file that could switch off the trust gate (#49), except the agent's own confirmation prompt is the thing bypassed: a trailing dot in a filename is all it takes to skip the ask. The manifest hashes the exact Copilot build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The prompt itself. A sealed-but-vulnerable Copilot is faithfully launched — SealRun proves which build ran, it doesn't read the content the agent reads or the data its MCP servers return. The injected instruction arrives as ordinary text, and the MCP server it adds is one the agent was told to trust — and a server the IDE launches runs with the user's privileges.
+
+---
+
+## 89. Microsoft's UFO let a model steer explorer.exe — the allowlist checked only the first token
+
+**Date:** Oct 6, 2026 (three CVE records published Oct 6; fixed in 3.0.9, released Sep 14, and 3.0.10, released Sep 22)
+
+**What happened:** Three CVE records, published Oct 6, 2026 by GitHub as CNA, cover Microsoft's UFO — the open-source framework for driving Windows and Android applications with a language model. CVE-2026-105791 (CVSS 3.1 7.5) is a command-injection flaw (CWE-88/184) in UFO's `run_shell` tool: it validates only the first token of a `bash_command` against a 24-entry allowlist, and `explorer.exe` is on that allowlist. The second gate is 20 dangerous-pattern regexes for shell and PowerShell idioms — none of which matches a bare Windows path. So `explorer.exe C:\Users\victim\payload.bat` clears both gates, and on Windows, explorer.exe hands its path argument to ShellExecute — arbitrary executables and scripts run as the desktop user, despite the tool's `shell=False`. CVE-2026-105793 (CVSS 3.1 9.1) is the same sink through `press_key`, which passes a free-form `key_code` into `adb shell input keyevent`; adb joins its arguments into a remote command string the Android shell reparses. CVE-2026-105788 (CVSS 3.1 8.8) is the same sink through `type_text` and `launch_app`. The first two were fixed in 3.0.9, which removed explorer from the allowlist and rejects arguments entirely; the third was fixed in 3.0.10 with `shlex.quote()` and NUL rejection. No exploitation has been reported.
+
+**Source:** Severity Daily — https://severitydaily.com/microsoft-ufo-cve-2026-105791-explorer-exe-allowlist-first-token-adb-shell-3-0-9-3-0-10/
+
+**How SealRun helps:** This is the allowlist-bypass case — the same family as the deny list talked around with shell syntax (#30) and the heredoc that ran commands the deny rules blocked (#39), except the check itself is the hole: it reads the first token and stops. The manifest hashes the exact UFO build launched, so a pre-3.0.9 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The command itself. A sealed-but-vulnerable UFO is faithfully launched — SealRun proves which build ran, it doesn't inspect the arguments the model passes to the shell tool. The hostile command arrives as the model's own tool call, and the executable it names runs as the desktop user — and a first token that looks safe is exactly what the allowlist was built to accept.
+
+---
+
+## 90. Langflow's MCP stdio transport ran whatever command a server config named — no allowlist, and it fired on connect
+
+**Date:** Oct 5, 2026 (CVE published Oct 5; advisory Oct 7; fixed in 1.10.3)
+
+**What happened:** CVE-2026-105697 (GHSA-w794-rj3p-xv45, CVSS 9.9) is an OS command-injection flaw (CWE-78) in Langflow's MCP stdio transport, affecting langflow 1.1.2 through < 1.10.3, langflow-base 0.1.2 through < 0.10.3, and lfx < 1.10.3. The transport launched whatever `command` and `args` a user put in an MCP server configuration — no allowlist — wrapped in `bash -c "exec {command} ..."`, and the command ran as the Langflow process user as soon as Langflow tried to connect: listing servers, loading tools, running a flow — even when the UI reported the server failed to start. With the default `LANGFLOW_AUTO_LOGIN=true`, `GET /api/v1/auto_login` hands out a token without credentials, so an exposed instance was reachable without an account; with auto-login off, any authenticated non-admin user could reach it. An earlier fix in 1.9.0 put the allowlist at the API layer, but flow-embedded and tweak configs bypassed it; 1.10.3 enforces a shared allowlist at the execution sink and pre-spawn, and removes the `bash -c` wrapper entirely. The same sink was reported earlier as CVE-2026-105740, covering versions before 1.9.0. Honeypot operators reported 1,400–2,000+ exploitation attempts from 27+ IPs in September–October 2026; other trackers report no evidence of in-the-wild exploitation.
+
+**Source:** GitHub Advisory — https://github.com/advisories/GHSA-w794-rj3p-xv45
+
+**How SealRun helps:** This is the MCP-config case — the same family as the Langflow fix batch (#47), except the flaw is the transport itself: the server config is the command, and connecting is enough to run it. The manifest hashes the exact Langflow build launched, so a pre-1.10.3 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The config itself. A sealed-but-vulnerable Langflow is faithfully launched — SealRun proves which build ran, it doesn't vet the MCP server configuration a user saves. The command runs as the Langflow process user the moment Langflow tries to connect — before any flow runs, before any agent conversation starts — and with auto-login on, no account is needed to reach it.

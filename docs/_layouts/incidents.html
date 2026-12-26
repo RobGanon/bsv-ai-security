@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="{{ page.description }}" />
+<link rel="icon" type="image/png" href="images/seal-logo.png" />
+<title>{{ page.title }}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,600;6..72,700&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* Design tokens copied from docs/index.html so this page looks like
+     the same site: same colours, same fonts, same spacing. */
+  :root{
+    --bg:#fbfbfa;
+    --bg-2:#f2f3f0;
+    --surface:#ffffff;
+    --surface-2:#f6f7f5;
+    --ink:#12161c;
+    --ink-2:#3d4754;
+    --muted:#66707e;
+    --line:#dde2dc;
+    --line-strong:#c8d0c6;
+    --teal:#0b6b5e;
+    --teal-bright:#0f766e;
+    --teal-soft:#e6f2ef;
+    --seal:#b42318;
+    --seal-soft:#fdefec;
+    --amber:#92400e;
+    --amber-soft:#fef3c7;
+    --amber-line:#f5d48e;
+    --radius:14px;
+    --shadow:0 1px 2px rgba(18,22,28,.05), 0 12px 32px rgba(18,22,28,.06);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0d1117;
+      --bg-2:#11161e;
+      --surface:#151b24;
+      --surface-2:#1a222e;
+      --ink:#eef2f0;
+      --ink-2:#c3ccd4;
+      --muted:#98a3ae;
+      --line:#26303d;
+      --line-strong:#354252;
+      --teal:#2dd4bf;
+      --teal-bright:#2dd4bf;
+      --teal-soft:#12312c;
+      --seal:#f08a80;
+      --seal-soft:#3a1f1c;
+      --amber:#fbbf24;
+      --amber-soft:#2f2712;
+      --amber-line:#5c4a16;
+      --shadow:0 1px 2px rgba(0,0,0,.3), 0 12px 32px rgba(0,0,0,.25);
+    }
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  @media (prefers-reduced-motion: reduce){ html{scroll-behavior:auto} *{animation:none!important; transition:none!important} }
+  body{margin:0; background:var(--bg); color:var(--ink); font-family:"IBM Plex Sans", system-ui, -apple-system, Segoe UI, sans-serif; font-size:17px; line-height:1.6; -webkit-font-smoothing:antialiased}
+  a{color:var(--teal-bright); text-underline-offset:3px}
+  a:hover{text-decoration-thickness:2px}
+  .wrap{max-width:1120px; margin:0 auto; padding:0 20px}
+  .mono{font-family:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace}
+
+  /* Nav — same as the landing page */
+  header.nav{position:sticky; top:0; z-index:20; background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(10px); border-bottom:1px solid var(--line)}
+  .nav-in{display:flex; align-items:center; gap:18px; padding:13px 0}
+  .brand{display:flex; align-items:center; gap:10px; font-weight:700; letter-spacing:-.01em; color:var(--ink); text-decoration:none; font-size:19px}
+  .brand-mark{width:30px; height:30px; flex:0 0 30px; border-radius:7px}
+  .nav-links{margin-left:auto; display:flex; gap:4px; align-items:center; flex-wrap:wrap}
+  .nav-links a{color:var(--ink-2); text-decoration:none; font-size:14.5px; font-weight:500; padding:7px 10px; border-radius:8px}
+  .nav-links a:hover{background:var(--surface-2); color:var(--ink)}
+  .nav-links a.btn-nav{background:var(--ink); color:var(--bg); padding:8px 14px; margin-left:6px}
+  .nav-links a.btn-nav:hover{background:var(--teal); color:#fff}
+
+  /* Reading column: narrower than the landing page's 1120px grid.
+     Twenty-four long entries need a comfortable line length. */
+  .read{max-width:780px; margin:0 auto; padding:0 20px}
+  .back{margin:28px 0 0; font-size:15px; font-weight:600}
+  .back a{text-decoration:none}
+  .back a:hover{text-decoration:underline}
+  .back.bottom{margin:56px 0 8px; padding-top:28px; border-top:1px solid var(--line)}
+
+  /* The markdown content, rendered by Jekyll into this div */
+  .incidents-body h1{font-family:"Newsreader", Georgia, serif; font-weight:700; font-size:clamp(34px, 5vw, 50px); line-height:1.06; letter-spacing:-.015em; margin:14px 0 18px; max-width:14em}
+  .incidents-body p{margin:0 0 14px; color:var(--ink-2); max-width:46em}
+  .incidents-body p.lede{font-size:19px; line-height:1.55; color:var(--ink-2)}
+  .incidents-body p strong{color:var(--ink)}
+  .incidents-body code{font-family:"IBM Plex Mono", monospace; font-size:.88em; background:var(--surface-2); border:1px solid var(--line); padding:1px 5px; border-radius:5px}
+  .incidents-body hr{border:none; border-top:1px solid var(--line); margin:56px 0 0}
+
+  /* Verdict callout — same amber panel as the landing page status panel */
+  .incidents-body p.verdict{border:1px solid var(--amber-line); background:var(--amber-soft); border-radius:var(--radius); padding:20px 22px; margin:26px 0; color:var(--ink-2); max-width:none}
+  .incidents-body p.verdict strong{color:var(--ink)}
+  .incidents-body p.compiled{color:var(--muted); font-size:14px; margin:0 0 8px}
+
+  /* One incident. The script wraps each h2 section in an article;
+     without it, the h2s and rules below still read fine. */
+  article.incident{border-top:1px solid var(--line); padding-top:38px; margin-top:52px}
+  article.incident h2{font-family:"Newsreader", Georgia, serif; font-size:clamp(24px, 3.4vw, 32px); line-height:1.18; letter-spacing:-.01em; margin:0 0 14px; color:var(--ink)}
+  article.incident p:last-child{margin-bottom:0}
+
+  /* Date line, muted and set in mono */
+  .incidents-body p.date{font-family:"IBM Plex Mono", monospace; font-size:13.5px; color:var(--muted); margin:0 0 18px}
+  .incidents-body p.date strong{color:var(--muted)}
+
+  /* Source line, small and muted */
+  .incidents-body p.source{color:var(--muted); font-size:14.5px}
+
+  /* "How SealRun helps" — teal callout */
+  .incidents-body p.helps{background:var(--teal-soft); border:1px solid var(--line); border-left:4px solid var(--teal); border-radius:10px; padding:16px 18px; margin:20px 0; max-width:none}
+  .incidents-body p.helps strong{color:var(--ink)}
+
+  /* "What it would NOT have caught" — red callout, the honest limit */
+  .incidents-body p.would-not{background:var(--seal-soft); border:1px solid var(--line); border-left:4px solid var(--seal); border-radius:10px; padding:16px 18px; margin:20px 0 4px; max-width:none}
+  .incidents-body p.would-not strong{color:var(--ink)}
+
+  /* Closing "pattern" section, as a panel rather than another entry */
+  article.pattern{background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); padding:28px; margin-top:64px}
+
+  footer{margin-top:80px; border-top:1px solid var(--line); background:var(--bg-2)}
+  .foot-in{padding:34px 0 42px; display:flex; flex-wrap:wrap; gap:18px 40px; align-items:flex-start}
+  .foot-in .fbrand{font-weight:700; font-size:18px}
+  .foot-in p{margin:6px 0 0; color:var(--muted); font-size:14px; max-width:36em}
+  .foot-links{display:flex; flex-direction:column; gap:7px; margin-left:auto}
+  .foot-links a{font-size:14.5px; font-weight:500}
+</style>
+</head>
+<body>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="index.html" aria-label="SealRun home">
+      <img class="brand-mark" src="images/seal-logo.png" alt="" aria-hidden="true" />
+      SealRun
+    </a>
+    <nav class="nav-links" aria-label="Page">
+      <a href="index.html">Home</a>
+      <a class="btn-nav" href="index.html">Back to SealRun</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="read">
+    <p class="back"><a href="index.html">&larr; SealRun home</a></p>
+    <div class="incidents-body" id="incidents-body">
+{{ content }}
+    </div>
+    <p class="back bottom"><a href="index.html">&larr; Back to SealRun</a></p>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot-in">
+    <div>
+      <div class="fbrand">SealRun</div>
+      <p>Verify before it runs. Prove it after. Free, open source, runs on your machine.</p>
+    </div>
+    <div class="foot-links">
+      <a href="index.html">SealRun home</a>
+      <a href="https://github.com/RobGanon/bsv-ai-security" target="_blank" rel="noopener">GitHub repo</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+/* Progressive enhancement only: without this script the page is still a
+   styled, readable list. With it, each incident gets its own article and
+   the labelled paragraphs become visually distinct callouts. The script
+   reads nothing but the rendered markdown, so it keeps working when the
+   nightly watch overwrites docs/could-have-helped.md — as long as the
+   watch keeps the same **Label:** format, which is its own template. */
+(function () {
+  var root = document.getElementById('incidents-body');
+  if (!root) return;
+
+  var labels = {
+    'Date:': 'date',
+    'What happened:': 'what',
+    'Source:': 'source',
+    'Sources:': 'source',
+    'How SealRun helps:': 'helps',
+    'What it would NOT have caught:': 'would-not',
+    'Verdict:': 'verdict'
+  };
+
+  var ps = root.querySelectorAll('p');
+  for (var i = 0; i < ps.length; i++) {
+    if (i === 0) ps[i].classList.add('lede');
+    var first = ps[i].firstChild;
+    if (first && first.nodeType === 1 && first.tagName === 'STRONG') {
+      var cls = labels[first.textContent.trim()];
+      if (cls) ps[i].classList.add(cls);
+    } else if (/^Compiled /.test(ps[i].textContent)) {
+      ps[i].classList.add('compiled');
+    }
+  }
+
+  /* Wrap each h2 section in an article; drop the markdown rules, since
+     the articles carry their own separators. */
+  var frag = document.createDocumentFragment();
+  var article = null;
+  var kids = Array.prototype.slice.call(root.childNodes);
+  kids.forEach(function (node) {
+    if (node.nodeType !== 1) return;
+    if (node.tagName === 'HR') {
+      article = null;
+      return;
+    }
+    if (node.tagName === 'H2') {
+      article = document.createElement('article');
+      article.className = 'incident';
+      if (node.textContent.indexOf('The pattern') === 0) {
+        article.className = 'incident pattern';
+      }
+      frag.appendChild(article);
+      article.appendChild(node);
+      return;
+    }
+    if (article) {
+      article.appendChild(node);
+    } else {
+      frag.appendChild(node);
+    }
+  });
+  root.textContent = '';
+  root.appendChild(frag);
+})();
+</script>
+</body>
+</html>

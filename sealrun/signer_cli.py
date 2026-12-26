@@ -1849,7 +1849,8 @@ def init_signer(config_path: str | Path, key_path: str | Path, *,
     _write_private_json(config_path, config, exclusive=True)
     output_fn(f"Anchor address (testnet): {config['anchor_address']}")
     output_fn(
-        "TOTP secret (shown once — add it to your authenticator app now): "
+        "TOTP secret (shown once, 32 characters — add it to your "
+        "authenticator app now): "
         f"{totp_secret}"
     )
     output_fn("Next: `sealrun signer expect` to set the expected UTXO and payload.")

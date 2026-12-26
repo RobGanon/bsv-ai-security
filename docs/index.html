@@ -331,13 +331,29 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
+            <h3>Dec 25, 2026 — An agent's fetch tool followed a redirect to the cloud metadata address</h3>
+            <p>CVE-2026-159632 (CVSS 8.3): @yawlabs/fetch-mcp checked the first address for private targets but skipped the check when a redirect pointed at a literal IP — so a page the agent fetched, or a prompt injection that chose the URL, could redirect the tool to loopback, private addresses or a cloud metadata address, and the reply came back to the caller. Fixed in 0.7.1. <a href="https://github.com/YawLabs/fetch-mcp/security/advisories/GHSA-5rr2-84x3-mw4g" target="_blank" rel="noopener">GitHub Advisory</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact fetch-mcp build launched, so a pre-0.7.1 copy fails launch verification against a manifest sealed with the fixed build.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">2</div>
+          <div>
+            <h3>Dec 24, 2026 — vLLM rendered an MCP server's credentials into the model-visible prompt</h3>
+            <p>GHSA-q476-x8pg-j728 (CVSS 7.1): vLLM's non-Harmony Responses API path rendered the entire MCP tool object — including transport credentials such as auth headers and tokens — into the model-visible prompt, so API keys could leak into the model's context and out through generated text. Fixed in 0.27.0. <a href="https://vibecoding.inc/articles/vllm-patches-flaw-that-leaked-mcp-transport-credentials-into-the-model-prompt" target="_blank" rel="noopener">vibecoding.inc</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact vLLM build launched, so a pre-0.27.0 copy fails launch verification against a manifest sealed with the fixed build.</p>
+          </div>
+        </div>
+        <div class="benefit">
+          <div class="num">3</div>
+          <div>
             <h3>Dec 24, 2026 — A web page could rebind its way into an agent runtime's MCP tools</h3>
             <p>CVE-2026-159434 (CVSS 7.6): OpenClaw mcporter's HTTP bridge routes <span class="mono">/mcp</span> requests without checking Host or Origin headers and without authentication, so a malicious website can use DNS rebinding to call the bridged MCP tools with arbitrary arguments — reading and writing files. Only the HTTP transport is exposed; the fix is 0.20.1. <a href="https://theinjection.dev/items/mcporter-serve-http-dns-rebinding/" target="_blank" rel="noopener">The Injection</a></p>
             <p><strong>What SealRun would have done:</strong> the manifest hashes the exact mcporter build launched, so a pre-0.20.1 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
         <div class="benefit">
-          <div class="num">2</div>
+          <div class="num">4</div>
           <div>
             <h3>Dec 24, 2026 — Four AI nodes in n8n sent the host's OpenAI secrets to any server a user named</h3>
             <p>CVE-2026-159204 (CVSS 7.1): four nodes in n8n's LangChain integration skip the guards that keep host headers off outbound requests, so the host's <span class="mono">OPENAI_CUSTOM_HEADERS</span> secrets and OpenAI organization and project identifiers go to whatever base URL a low-privileged user sets. Fixed in 2.50.19, 3.7.5 and 3.8.1. <a href="https://theinjection.dev/items/n8n-langchain-host-header-disclosure/" target="_blank" rel="noopener">The Injection</a></p>
@@ -345,27 +361,11 @@
           </div>
         </div>
         <div class="benefit">
-          <div class="num">3</div>
+          <div class="num">5</div>
           <div>
             <h3>Dec 23, 2026 — Google's MCP Toolbox had a second auth bypass — a token from another issuer passed as its own</h3>
             <p>CVE-2026-158188 (CVSS 7.6): Google MCP Toolbox for Databases 0.31.0–1.14.0 checks a JWT's signature and audience but skips the issuer claim, so a valid token from a different issuer sharing the same signing keys can call tools marked <span class="mono">authRequired</span>. Fixed in 1.15.0 — the second auth bypass in the same tool in nine days. <a href="https://theinjection.dev/items/google-mcp-toolbox-issuer-confusion/" target="_blank" rel="noopener">The Injection</a></p>
             <p><strong>What SealRun would have done:</strong> the manifest hashes the exact Toolbox build launched, so a pre-1.15.0 copy fails launch verification against a manifest sealed with the fixed build.</p>
-          </div>
-        </div>
-        <div class="benefit">
-          <div class="num">4</div>
-          <div>
-            <h3>Dec 23, 2026 — IBM's gateway carried 11 advisories for cross-tenant flaws — any user could invoke another tenant's private agent</h3>
-            <p>CVE-2026-133123 (CVSS 8.2) is the worst of 11 advisories for IBM ContextForge MCP Gateway: the gateway checks that a caller is authenticated but not that the A2A agent it names belongs to them, so any authenticated user could invoke another tenant's private agent with that tenant's stored credential. All fixed in 1.1.3. <a href="https://theinjection.dev/items/ibm-contextforge-december-bulletin-wave/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact gateway build launched, so a pre-1.1.3 copy fails launch verification against a manifest sealed with the fixed build.</p>
-          </div>
-        </div>
-        <div class="benefit">
-          <div class="num">5</div>
-          <div>
-            <h3>Dec 23, 2026 — One HTTP client could read another client's exports from MongoDB's MCP server</h3>
-            <p>CVE-2026-159017 (CVSS 7.1): MongoDB MCP Server kept one shared export store on its HTTP transport, so any connected client could list and read exports another client made — including from databases it holds no credentials for. Fixed in 3.6.0. <a href="https://theinjection.dev/items/mongodb-mcp-server-shared-export-read/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact MCP server build launched, so a pre-3.6.0 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
       </div>

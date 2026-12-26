@@ -1563,16 +1563,131 @@ def test_setup_stage5_stops_when_manual_signing_does_not_produce_a_file(
     artifact = tmp_path / "artifact.txt"
     artifact.write_text("contents", encoding="utf-8")
 
+    # The extra "yes" answers the manual-signing confirm (no file is
+    # produced); "q" answers the check-again prompt that follows.
     result, _, _ = _run_setup_with_responses(
         tmp_path,
         monkeypatch,
-        ["1", str(artifact), "yes", "demo-release", "1"],
+        ["1", str(artifact), "yes", "demo-release", "1", "yes", "q"],
         signed_manifest_bytes=None,
     )
 
     assert result == 1
     assert not (tmp_path / "state" / "manifest.signed.json").exists()
+    output = capsys.readouterr()
+    assert "signed manifest was not produced" in output.err
+    assert "Check the second terminal" in output.out
+    assert "If the fingerprint times out" in output.out
+
+
+def _manual_signing_files(tmp_path):
+    """Unsigned manifest + keypair for direct _setup_manual_signing tests."""
+    from sealrun.core import create_manifest, generate_keypair
+
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("contents", encoding="utf-8")
+    private_path = tmp_path / "private.wif"
+    public_path = tmp_path / "public.pub"
+    generate_keypair(private_path, public_path)
+    manifest = create_manifest(tmp_path, ["artifact.txt"], "demo-release", 1)
+    manifest_path = tmp_path / "state" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return (
+        manifest_path,
+        tmp_path / "state" / "manifest.signed.json",
+        private_path,
+        manifest,
+    )
+
+
+def test_manual_signing_check_again_succeeds_when_file_appears(
+    tmp_path, monkeypatch, capsys
+):
+    manifest_path, signed_path, private_path, manifest = _manual_signing_files(
+        tmp_path
+    )
+
+    def answer(prompt):
+        if prompt.startswith("After running it successfully"):
+            return "yes"
+        if prompt.startswith("Press Enter to check again"):
+            # The signing "happens" between the two checks: the second
+            # terminal's command writes the file now.
+            signed = core_sign_manifest(manifest, load_private_key(private_path))
+            signed_path.write_bytes(json.dumps(signed).encode("utf-8"))
+            return ""
+        return pytest.fail(f"unexpected prompt: {prompt}")
+
+    monkeypatch.setattr("builtins.input", answer)
+
+    assert cli._setup_manual_signing(manifest_path, signed_path, private_path) == 0
+
+    output = capsys.readouterr()
+    assert "If the fingerprint times out" in output.out
+    assert "Check the second terminal" in output.out
+    assert "Signed manifest received:" in output.out
+    assert signed_path.is_file()
+
+
+def test_manual_signing_check_again_quit_stops_fail_closed(
+    tmp_path, monkeypatch, capsys
+):
+    manifest_path, signed_path, private_path, _ = _manual_signing_files(tmp_path)
+    answers = iter(["yes", "q"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+
+    assert cli._setup_manual_signing(manifest_path, signed_path, private_path) == 1
+
+    output = capsys.readouterr()
+    assert "signed manifest was not produced" in output.err
+    assert "Check the second terminal" in output.out
+    assert "No verification, launch, or anchoring was run" in output.err
+    assert not signed_path.exists()
+
+
+def test_manual_signing_check_again_eof_stops(tmp_path, monkeypatch, capsys):
+    manifest_path, signed_path, private_path, _ = _manual_signing_files(tmp_path)
+
+    def answer(prompt):
+        if prompt.startswith("After running it successfully"):
+            return "yes"
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", answer)
+
+    assert cli._setup_manual_signing(manifest_path, signed_path, private_path) == 1
     assert "signed manifest was not produced" in capsys.readouterr().err
+    assert not signed_path.exists()
+
+
+def test_manual_signing_check_again_uses_stage8_heading(
+    tmp_path, monkeypatch, capsys
+):
+    # The check-again loop is the shared _setup_manual_signing path:
+    # Stage 8 calls it with its own heading, so pin that call too.
+    manifest_path, signed_path, private_path, _ = _manual_signing_files(tmp_path)
+    answers = iter(["yes", "q"])
+    monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+
+    assert (
+        cli._setup_manual_signing(
+            manifest_path,
+            signed_path,
+            private_path,
+            heading="Stage 8 — Manual signing of the real manifest",
+            progress_number=8,
+            progress_name="Real manifest signing key",
+        )
+        == 1
+    )
+
+    output = capsys.readouterr()
+    assert "Stage 8 — Manual signing of the real manifest" in output.out
+    assert "Check the second terminal" in output.out
+    assert "signed manifest was not produced" in output.err
 
 
 def test_setup_stage6_stops_on_bad_signature(
@@ -1721,17 +1836,25 @@ def test_setup_stage5_rejects_unrefreshed_existing_signed_manifest(
     existing = b'{"existing": "signed manifest"}\n'
     signed_path.write_bytes(existing)
 
-    result, _, _ = _run_setup_with_responses(
-        tmp_path,
+    # Driven directly (not via _run_setup_with_responses) so the
+    # check-again prompt after the unrefreshed file gets its own
+    # answer: "q" stops the run instead of looping.
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    _set_responses(
         monkeypatch,
-        ["1", str(artifact), "yes", "demo-release", "1", "yes"],
+        ["1", str(artifact), "yes", "demo-release", "1", "yes", "yes", "q"],
         signed_manifest_bytes=None,
+    )
+    result = cli.main(
+        _setup_args(tmp_path / "private.wif", tmp_path / "public.pub")
     )
 
     output = capsys.readouterr()
     assert result == 1
     assert signed_path.read_bytes() == existing
     assert "signed manifest was not refreshed" in output.err
+    assert "Check the second terminal" in output.out
     assert "Signed manifest received:" not in output.out
     assert "NOT VERIFIED." not in output.out
 
@@ -1751,17 +1874,25 @@ def test_setup_stage5_touch_alone_is_not_a_refresh(
     existing = b'{"existing": "signed manifest"}\n'
     signed_path.write_bytes(existing)
 
-    result, _, _ = _run_setup_with_responses(
-        tmp_path,
+    # Driven directly (not via _run_setup_with_responses) so the
+    # check-again prompt after the unrefreshed file gets its own
+    # answer: "q" stops the run instead of looping.
+    _set_environment(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    _set_responses(
         monkeypatch,
-        ["1", str(artifact), "yes", "demo-release", "1", "yes"],
+        ["1", str(artifact), "yes", "demo-release", "1", "yes", "yes", "q"],
         signed_manifest_bytes=lambda: existing,
+    )
+    result = cli.main(
+        _setup_args(tmp_path / "private.wif", tmp_path / "public.pub")
     )
 
     output = capsys.readouterr()
     assert result == 1
     assert signed_path.read_bytes() == existing
     assert "signed manifest was not refreshed" in output.err
+    assert "Check the second terminal" in output.out
     assert "Signed manifest received:" not in output.out
 
 

@@ -591,3 +591,22 @@ def test_stage9_reuse_refuses_mismatched_key_file(
     output = capsys.readouterr()
     assert "does not match the wizard anchor key file" in output.err
     assert "Stage 9: STOPPED" in output.out
+
+
+def test_stage9_save_this_alerts_cover_credentials_totp_and_address(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, _ = _run_stage9_setup(
+        tmp_path,
+        monkeypatch,
+        [*_demo_responses(artifact), *_stage8_responses()],
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    assert "SAVE THIS — your signer username and password" in output
+    assert "SAVE THIS — the authenticator entry you just added" in output
+    assert "SAVE THIS — your anchor address" in output

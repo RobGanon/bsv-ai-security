@@ -327,3 +327,24 @@ def test_stage12_guard_stops_without_completed_stage11(
     assert "Real key ID:" not in output
     assert "Setup complete" not in output
     assert "sealrun anchor" not in output
+
+
+def test_stage12_keep_safe_recap_lists_unrecoverable_items(
+    tmp_path, monkeypatch, capsys
+):
+    artifact = tmp_path / "artifact.txt"
+    artifact.write_text("demo", encoding="utf-8")
+
+    result, ctx = _run_stage12_setup(
+        tmp_path, monkeypatch, _full_responses(artifact)
+    )
+
+    assert result == 0
+    output = capsys.readouterr().out
+    txid = _anchor_detail(tmp_path)["txid"]
+    assert "Keep safe — SealRun cannot recover these for you:" in output
+    assert "Real private key file: keys/real-private.wif" in output
+    assert "Signer username and password, and your authenticator entry." in output
+    assert (
+        f"First anchor link: https://woc-ttn.bsvblockchain.tech/tx/{txid}" in output
+    )

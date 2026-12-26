@@ -268,7 +268,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 **Source:** AWS Security Bulletin — https://aws.amazon.com/security/security-bulletins/2026-237-aws/
 
-**How SealRun helps:** This is the prompt-injection case with the deployment as the victim — the same family as Langflow (#45, #47), except the poisoned content reaches the agent before anything is deployed and the deployment tool turns it into IAM roles in the operator's own cloud account. The manifest hashes the exact MCP server build launched, so a pre-0.2.5 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+**How SealRun helps:** This is the prompt-injection case with the deployment as the victim — the same family as Langflow (#43, #47), except the poisoned content reaches the agent before anything is deployed and the deployment tool turns it into IAM roles in the operator's own cloud account. The manifest hashes the exact MCP server build launched, so a pre-0.2.5 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
 
 **What it would NOT have caught:** The injection itself. A sealed-but-vulnerable server is faithfully launched — SealRun proves which build ran, it doesn't inspect the deployment template or police what a verified agent reads at runtime. And an IAM role created through the flaw persists after patching.
 
@@ -376,11 +376,11 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 **Date:** Dec 17, 2026 (40 CVE records reached NVD Dec 17; IBM bulletins Dec 8–10; fixes 1.13.2–1.13.5)
 
-**What happened:** IBM published four security bulletins for Langflow OSS between Dec 8 and 10, listing 57 flaws fixed across releases 1.13.2–1.13.5 — on top of the Dec 8 bulletin (26 flaws) already covered in #45. Two carry CVSS 9.9. CVE-2026-141290 (fixed in 1.13.5, IBM bulletin 7300041): the assistant's code scanner uses an AST-based check with blocklists of dangerous modules and calls, and the lists missed ways to run code — constructing code objects from raw bytecode, writing a file that is later imported as a module — so an authenticated attacker, or an attacker able to influence the output of the connected language model, could submit code the scanner accepted that executed arbitrary commands with the server's privileges. CVE-2026-136670 (fixed in 1.13.4, IBM bulletin 7300040): a component that loads environment values from a flow into the server process lets a low-privileged user build a one-node flow that switches Langflow's SSRF protection off for every user on the same worker, so other people's flows can then reach internal services and cloud metadata endpoints. At least 22 of the 57 describe a way to run code or system commands; 32 are scored 8.0 or higher; 13 need no account at all. IBM lists every release 1.0.0–1.13.4 as affected by at least part of the batch; the fix is 1.13.5, with no interim workaround (1.14.1 exists but IBM's bulletins do not cover it). No attacks have been reported and none of the 57 is in CISA's Known Exploited Vulnerabilities catalog.
+**What happened:** IBM published four security bulletins for Langflow OSS between Dec 8 and 10, listing 57 flaws fixed across releases 1.13.2–1.13.5 — on top of the Dec 8 bulletin (26 flaws) already covered in #43. Two carry CVSS 9.9. CVE-2026-141290 (fixed in 1.13.5, IBM bulletin 7300041): the assistant's code scanner uses an AST-based check with blocklists of dangerous modules and calls, and the lists missed ways to run code — constructing code objects from raw bytecode, writing a file that is later imported as a module — so an authenticated attacker, or an attacker able to influence the output of the connected language model, could submit code the scanner accepted that executed arbitrary commands with the server's privileges. CVE-2026-136670 (fixed in 1.13.4, IBM bulletin 7300040): a component that loads environment values from a flow into the server process lets a low-privileged user build a one-node flow that switches Langflow's SSRF protection off for every user on the same worker, so other people's flows can then reach internal services and cloud metadata endpoints. At least 22 of the 57 describe a way to run code or system commands; 32 are scored 8.0 or higher; 13 need no account at all. IBM lists every release 1.0.0–1.13.4 as affected by at least part of the batch; the fix is 1.13.5, with no interim workaround (1.14.1 exists but IBM's bulletins do not cover it). No attacks have been reported and none of the 57 is in CISA's Known Exploited Vulnerabilities catalog.
 
 **Source:** IBM — https://www.ibm.com/support/pages/node/7300041
 
-**How SealRun helps:** This is the same family as #45 — the Langflow batch keeps growing — except the two 9.9s are new: one lets a low-privileged user switch off the SSRF protection for the whole worker, the other reaches code execution through text the model writes. The manifest hashes the exact Langflow build launched, so any pre-1.13.5 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+**How SealRun helps:** This is the same family as #43 — the Langflow batch keeps growing — except the two 9.9s are new: one lets a low-privileged user switch off the SSRF protection for the whole worker, the other reaches code execution through text the model writes. The manifest hashes the exact Langflow build launched, so any pre-1.13.5 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
 
 **What it would NOT have caught:** The flaws themselves. A sealed-but-vulnerable Langflow is faithfully launched — SealRun proves which build ran, it doesn't inspect the code scanner's blocklists or enforce SSRF protection. And the 141290 path arrives as text the model itself writes, which SealRun never sees.
 
@@ -428,7 +428,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## 43. An agent's "read-only" SSH mode could still write files — including its SSH keys
+## 45. An agent's "read-only" SSH mode could still write files — including its SSH keys
 
 **Date:** Dec 19, 2026 (GitHub advisory GHSA-j939-75j9-hm29; fixed in 4.4.14)
 
@@ -456,7 +456,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## 45. Hostile instructions in an AI workflow's content could make IBM's Langflow run code — including by prompt injection
+## 43. Hostile instructions in an AI workflow's content could make IBM's Langflow run code — including by prompt injection
 
 **Date:** Dec 17, 2026 (CVE records published Dec 17; IBM bulletin Dec 8)
 

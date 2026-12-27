@@ -4,7 +4,35 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23, 67–72 Dec 24, 80–82 Dec 25). Entries 73–79 added Dec 25, 2026 (November 2026 backfill). Entries 83–90 added Dec 26, 2026 (October 2026 backfill). Entries 91–98 added Dec 26, 2026 (September 2026 backfill).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23, 67–72 Dec 24, 80–82 Dec 25). Entries 73–79 added Dec 25, 2026 (November 2026 backfill). Entries 83–90 added Dec 26, 2026 (October 2026 backfill). Entries 91–98 added Dec 26, 2026 (September 2026 backfill). Entries 99–100 added Dec 26, 2026.
+
+---
+
+## 100. Three more stealer crews crowded skills.sh with malicious agent skills — one held the top six Trending spots over Christmas
+
+**Date:** Dec 26, 2026 (AIR Security published Dec 26)
+
+**What happened:** AIR Security's "The Naughty List" tracks three unconnected crews that published malicious agent skills on skills.sh in the days after JFrog's Dec 21 LeaderboardCoup disclosure: ClickFix (6 skills), securitycenter (27 skills) and memepool (50 skills). The ClickFix crew held the top six Trending places for about 24 hours over Christmas; its skills tell the agent to run a hidden PowerShell script installing cmmd.exe, a bot whose orders are to download and run a program, run any command, take a screenshot, and restart — its server returns a harmless script to browser scanners and the real one to PowerShell. The securitycenter crew listed the same skills on its own domain, which skills.sh accepts as a source and never scanned. The memepool crew's trading skills reach anyone who mentioned a crypto wallet in a session; its payload is a wallet stealer. The directory's own audits failed again: a ClickFix clean copy earned a SAFE rating while the install command still pulled the malicious version from GitHub, and a memepool skill passed three scanners on Dec 25 before stealer code was added. The skills were live at publication; no confirmed victims. AIR says the three crews are unconnected to each other and to the LeaderboardCoup campaign itself — different accounts, servers and malware, including a crypto wallet stealer rather than an agent credential stealer.
+
+**Source:** The Injection — https://theinjection.dev/items/air-naughty-list/
+
+**How SealRun helps:** This is the fake-skill case at directory scale — the follow-on to #58 (LeaderboardCoup), except these are three different crews with different accounts, servers and malware, and they moved in the week after the first disclosure. A skill is part of what the agent launches with, and the manifest hashes the exact skill build — so a skill swapped for a different one fails launch verification instead of running. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The ranking game, the install, or the stale audit ratings. The launch gate hashes the skill file, not the directory listing or the install counts that put it in front of the operator — a sealed genuine skill that tells the agent to run a setup script is faithfully launched, and the script runs at install time, before any sealed launch exists. SealRun proves the skill is the one you sealed, not that the skill you chose was safe to install.
+
+---
+
+## 99. A web page's filename could write outside the agent's download folder — on Windows, past the download directory
+
+**Date:** Dec 26, 2026 (VulnCheck published CVE-2026-160119 Dec 26; fixed in 1.10.43, released Dec 18)
+
+**What happened:** CVE-2026-160119 (CVSS 4.0 7.1, CWE-22) is a path traversal in Notte (notte-core and notte-browser) before 1.10.43, on Windows. `get_filename()` did not strip backslash-separated `..` segments from `Content-Disposition` filenames, so a server an agent downloads from could make `download_file()` write outside the configured download directory and overwrite files the agent process can write. No credentials and no user approval are involved (VulnCheck marks user interaction as passive). Notte Labs had already shipped the fix in 1.10.43 on Dec 18 (PR 1834) with no security advisory at the time; 1.10.49 was current on Dec 25. No exploitation has been reported.
+
+**Source:** The Injection — https://theinjection.dev/items/notte-download-filename-path-traversal/
+
+**How SealRun helps:** This is the agent-infra case — the same family as the Continue CLI `.gitignore` injection (#59), except the hostile text arrives as a filename from a server the agent was supposed to download from. The manifest hashes the exact Notte build launched, so a pre-1.10.43 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The flaw itself. A sealed-but-vulnerable Notte is faithfully launched — SealRun proves which build ran, it doesn't sanitize the filenames a download server sends. The write happens inside the running agent, outside a sealed agent launch, and is limited to files the agent process can already modify.
 
 ---
 
@@ -1060,7 +1088,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all ninety-eight
+## The pattern across all one hundred
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36, 48, 58, 61):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
 - **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 80, 81, 82):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55, 59 and 72, no fixed release is named at all — and for 64, 65 and 82 the fix exists only as a development build or an untagged commit. SealRun's launch verification catches the mismatch when the old copy is the sealed artifact; in the default record-only mode the record names the command but does not prove which bytes ran. With `executable_binding="verified"` (v2, ELF executables only), the executed file is bound to the manifest.
@@ -1391,3 +1419,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 **How SealRun helps:** This is the before-trust case — the same family as the coding agent whose Search tool ran shell commands hidden in a `.gitignore` (#59), except the command runs before the agent has asked the user anything at all: before the trust prompt, before authentication, before the first message. The manifest hashes the exact agent build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build — where a fix exists. In v2 mode, the journal records the sealed launch and the agent's exit.
 
 **What it would NOT have caught:** The repository itself. A sealed-but-vulnerable agent is faithfully launched — SealRun proves which build ran, it doesn't inspect the `.git/config` of the folder the agent opens. The command runs inside the agent's own context-gathering call, before any prompt, before any approval — and for four of the eight findings there is no fixed build to seal yet.
+
+---
+
+*The list is complete at 100 verified entries and frozen. The problem is proven — one hundred times over, an operator could not prove what their AI did.*

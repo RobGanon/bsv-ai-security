@@ -12,7 +12,12 @@ name: Install smoke test
 # assert the installer's exit code — under `set -e` a wizard quit reads as
 # an install failure even though SealRun installed fine (known gap) — it
 # asserts the installed binary, the version pin, the PATH edit, and the
-# Stage 1 pip line in the setup output instead.
+# Stage 1 pip line in the setup output instead. The PATH assertion accepts
+# either the .bashrc line or ~/.local/bin already being on PATH — the
+# installer correctly skips the edit when it is already there (GitHub
+# runners ship it), so requiring the edit would fail a good install.
+# The installer output is also shown in the job log (tee), not only in
+# the artifact, so a failure can be read without downloading anything.
 #
 # Note: this tests the checked-out install.sh (the branch under test), not
 # the copy fetched from main. A PR that changes the installer tests its own
@@ -53,8 +58,8 @@ jobs:
         run: |
           export SHELL=/bin/bash
           set +e
-          bash install.sh < /dev/null > install.log 2>&1
-          echo "$?" > install.exit
+          bash install.sh < /dev/null 2>&1 | tee install.log
+          echo "${PIPESTATUS[0]}" > install.exit
           echo "installer exit code: $(cat install.exit)"
           exit 0
       - name: Verify the install
@@ -66,7 +71,14 @@ jobs:
           echo "sealrun --version: $VERSION"
           EXPECTED="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sealrun/__init__.py)"
           test "$VERSION" = "sealrun $EXPECTED" || { echo "FAIL: version mismatch — installer installed $VERSION but the package is $EXPECTED (stale pin?)"; exit 1; }
-          grep -qF '.local/bin' "$HOME/.bashrc" || { echo "FAIL: no .local/bin PATH line in ~/.bashrc"; exit 1; }
+          if [[ ":$PATH:" == *":$HOME/.local/bin:"* ]]; then
+            echo "PASS: ~/.local/bin is already on PATH (installer correctly skipped the profile edit)"
+          elif grep -qF '.local/bin' "$HOME/.bashrc"; then
+            echo "PASS: .local/bin PATH line added to ~/.bashrc"
+          else
+            echo "FAIL: ~/.local/bin is neither on PATH nor in ~/.bashrc"
+            exit 1
+          fi
           if grep -q "PASS: pip available" install.log; then
             echo "PASS: pip is available in the uv tool environment"
           elif grep -q "FAIL: pip available" install.log; then

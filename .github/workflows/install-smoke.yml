@@ -1,0 +1,87 @@
+name: Install smoke test
+
+# Runs the one-command installer (install.sh) on a clean ubuntu-latest
+# runner, the way a new user would — then verifies the install and answers
+# the open question from the one-command-install investigation (Dec 27):
+# does the `uv tool install` environment ship pip? Setup Stage 1 checks
+# for pip and hard-stops without it.
+#
+# The installer ends by launching the interactive `sealrun setup` wizard.
+# There is no --skip-setup flag yet, so the job feeds it /dev/null stdin:
+# the wizard stops fail-closed on EOF instead of hanging. The job does NOT
+# assert the installer's exit code — under `set -e` a wizard quit reads as
+# an install failure even though SealRun installed fine (known gap) — it
+# asserts the installed binary, the version pin, the PATH edit, and the
+# Stage 1 pip line in the setup output instead.
+#
+# Note: this tests the checked-out install.sh (the branch under test), not
+# the copy fetched from main. A PR that changes the installer tests its own
+# version. It does not test the minimal-system case (runners ship curl) —
+# that stays a container job.
+
+on:
+  pull_request:
+    paths:
+      - install.sh
+      - sealrun/cli.py
+      - sealrun/__init__.py
+      - pyproject.toml
+      - .github/workflows/install-smoke.yml
+  push:
+    branches: [main]
+    paths:
+      - install.sh
+      - sealrun/cli.py
+      - sealrun/__init__.py
+      - pyproject.toml
+      - .github/workflows/install-smoke.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Run the installer (stdin closed, wizard stops on EOF)
+        run: |
+          export SHELL=/bin/bash
+          set +e
+          bash install.sh < /dev/null > install.log 2>&1
+          echo "$?" > install.exit
+          echo "installer exit code: $(cat install.exit)"
+          exit 0
+      - name: Verify the install
+        run: |
+          set -euo pipefail
+          BIN="$HOME/.local/bin/sealrun"
+          test -x "$BIN" || { echo "FAIL: $BIN missing or not executable"; exit 1; }
+          VERSION="$("$BIN" --version)"
+          echo "sealrun --version: $VERSION"
+          EXPECTED="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' sealrun/__init__.py)"
+          test "$VERSION" = "sealrun $EXPECTED" || { echo "FAIL: version mismatch — installer installed $VERSION but the package is $EXPECTED (stale pin?)"; exit 1; }
+          grep -qF '.local/bin' "$HOME/.bashrc" || { echo "FAIL: no .local/bin PATH line in ~/.bashrc"; exit 1; }
+          if grep -q "PASS: pip available" install.log; then
+            echo "PASS: pip is available in the uv tool environment"
+          elif grep -q "FAIL: pip available" install.log; then
+            echo "FAIL: pip is NOT available in the uv tool environment (Stage 1 hard stop)"
+            exit 1
+          else
+            echo "FAIL: setup stopped before the Stage 1 pip check (no pip line in install.log)"
+            exit 1
+          fi
+          echo "installer exit code was: $(cat install.exit) (not asserted — a wizard quit reads as failure under set -e)"
+          echo "Install smoke test passed."
+      - name: Upload installer log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-smoke-log
+          path: install.log
+          retention-days: 30

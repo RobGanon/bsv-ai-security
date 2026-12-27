@@ -136,6 +136,10 @@ design; in short:
 - **Stage 12** prints the summary screen and the ongoing rhythm (see
   below).
 
+### Mainnet funding (not yet enabled)
+
+Mainnet signing is not enabled in this build: the wizard collects no mainnet funding, and choosing mainnet at Stage 10 stops the stage with that stated. When mainnet opens, the anchor address needs real BSV — about 500 sats per anchor at the default fee. Ways to get BSV: HandCash in-app Buy (card), Onramp.money (USD by bank transfer to your own wallet), or buy BTC and swap it to BSV through a swap service that serves US customers (verify before sending). No major exchange lists BSV for US customers, so the swap path is the fallback. The testnet faucet above is the first-run path; mainnet is the same flow with real funds.
+
 Stage 11 (first anchor) is built: the wizard asks for the faucet payout
 txid, shows the decoded anchor tx in plain language, hands it to the
 signing ceremony (username, password, and an authenticator-app code),

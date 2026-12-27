@@ -68,7 +68,9 @@ fi
 # --- 2. Install SealRun --------------------------------------------------
 
 echo "Installing SealRun $VERSION with uv..."
-uv tool install "sealrun==$VERSION" \
+# --with pip: setup Stage 1 requires pip, and uv tool environments do not
+# ship it. Without this, `sealrun setup` stops at Stage 1 on a fresh machine.
+uv tool install "sealrun==$VERSION" --with pip \
     || fail "uv tool install sealrun==$VERSION failed"
 
 # --- 3. Make sure ~/.local/bin is on PATH -------------------------------

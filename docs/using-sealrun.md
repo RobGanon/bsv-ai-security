@@ -421,7 +421,7 @@ sealrun --version
 ```
 
 ```
-sealrun 0.6.0
+sealrun 0.8.0
 ```
 
 If you installed from PyPI, update with:

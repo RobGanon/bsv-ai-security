@@ -588,13 +588,13 @@ def _setup_manual_signing(
             ).strip().lower()
         except EOFError:
             print(
-                "Setup stopped: signed manifest was not produced.",
+                f"Setup stopped: signed manifest {problem}.",
                 file=sys.stderr,
             )
             return 1
         if retry in {"q", "quit", "stop"}:
             print(
-                "Setup stopped: signed manifest was not produced. "
+                f"Setup stopped: signed manifest {problem}. "
                 "No verification, launch, or anchoring was run.",
                 file=sys.stderr,
             )
@@ -3234,6 +3234,7 @@ def _run_anchor_flow(
     public_key_path,
     network,
     fee_sats: int = 500,
+    anchor_label: str = "your first anchor",
     funding_txid: str | None = None,
     funding_vout: int = 0,
     woc_base: str | None = None,
@@ -3915,7 +3916,7 @@ def _run_anchor_flow(
     output(f"Explorer: {explorer_url}")
     output(f"Journal: {journal_path} (end_seq {payload['end_seq']})")
     _print_save_this(
-        "your first anchor",
+        anchor_label,
         f"keep this link with your setup notes: {explorer_url} "
         f"(txid {txid}).",
         "this is the public proof your journal head is on chain.",
@@ -5849,6 +5850,7 @@ def main(argv=None):
                 manifest_paths=manifest_paths,
                 public_key_path=public_key,
                 network=args.network,
+                anchor_label="this anchor",
                 fee_sats=args.fee_sats,
                 funding_txid=args.funding_txid,
                 funding_vout=(

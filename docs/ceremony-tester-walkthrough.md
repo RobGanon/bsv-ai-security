@@ -78,11 +78,13 @@ python3 -m sealrun.cli publish \
   --mode once --network testnet
 ```
 
-The `--manifest` / `--public-key` pair is required: the journal carries a
-manifest acceptance, and publish refuses to anchor an accepted prefix without
-re-verifying the signed manifest against its public key. These are the signed
-manifest and public key from the manual test's manifest steps
-(`state/manifest.signed.json`, `keys/public.pub`).
+The `--manifest` / `--public-key` pair is passed here from the manual test's
+manifest steps (`state/manifest.signed.json`, `keys/public.pub`). Publish
+requires the pair only when the journal carries a manifest acceptance — it
+re-verifies the signed manifest against its public key before anchoring an
+accepted prefix. This walkthrough's step-1 journal holds note events only, so
+it carries no acceptance and the pair is not strictly required here; passing
+it keeps the command identical to the manual test.
 
 It prints the cross-checks: `unsigned_txid`, the payload (head hash, sequence
 range, previous txid), fee, change address, funding outpoint. Confirm the head

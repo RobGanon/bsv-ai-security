@@ -69,20 +69,20 @@ python3 -m venv .venv
 .venv/bin/python -m sealrun.cli --version
 ```
 
-You should see `sealrun 0.5.0rc1`. Run the commands below from this directory.
+You should see `sealrun 0.8.0`. Run the commands below from this directory.
 
 **Command names:** in every command below, `sealrun` means
 `.venv/bin/python -m sealrun.cli` run from the repo directory. The `sudo`
 steps take the same substitution — `sudo .venv/bin/python -m sealrun.cli
 launch ...`.
 
-**Alternative — the released package.** `sealrun 0.5.0rc1` is on PyPI
-(verified 2026-11-16). If you are testing the release rather than the repo,
+**Alternative — the released package.** `sealrun 0.8.0` is on PyPI
+(verified 2026-12-27). If you are testing the release rather than the repo,
 install it and write `sealrun` wherever this guide writes
 `.venv/bin/python -m sealrun.cli`:
 
 ```bash
-pip install sealrun==0.5.0rc1
+pip install sealrun==0.8.0
 sealrun --version
 ```
 

@@ -4,7 +4,7 @@ Real incidents from the news, newest first. Each one says what SealRun would hav
 
 **Verdict:** In every case below, SealRun would not have stopped the incident — it is a launch-time verifier, not a runtime guardrail. What it would have given the operator in each case is proof of *which* model, config, and prompt launched, and — in v2 mode — a tamper-evident, hash-chained record of the sealed launch and the agent's exit. That narrows every investigation from "what happened?" to "the launch was the sealed one, so the compromise came from input, environment, or a flaw in the sealed stack itself."
 
-Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23, 67–72 Dec 24, 80–82 Dec 25). Entries 73–79 added Dec 25, 2026 (November 2026 backfill). Entries 83–90 added Dec 26, 2026 (October 2026 backfill).
+Compiled Dec 9, 2026. Every incident verified against a live source. Newest first. Entries 12–18 added Dec 9–13, 2026 (entry 12 Dec 9, 13–14 Dec 10, 15 Dec 11, 16–17 Dec 12, 18 Dec 13, 19–20 Dec 13, 21–22 Dec 13, 23 Dec 14, 24 Dec 14, 25 Dec 15, 26–27 Dec 15, 28–30 Dec 16, 31–32 Dec 16, 33–34 Dec 17, 35–39 Dec 17, 40–41 Dec 18, 42 Dec 18, 43–45 Dec 19, 46–50 Dec 20, 51–57 Dec 21, 58–62 Dec 22, 63–66 Dec 23, 67–72 Dec 24, 80–82 Dec 25). Entries 73–79 added Dec 25, 2026 (November 2026 backfill). Entries 83–90 added Dec 26, 2026 (October 2026 backfill). Entries 91–98 added Dec 26, 2026 (September 2026 backfill).
 
 ---
 
@@ -1060,7 +1060,7 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 
 ---
 
-## The pattern across all ninety
+## The pattern across all ninety-eight
 
 - **Supply-chain tampering (3, 7, 13, 17, 20, 21, 22, 23, 25, 27, 31, 36, 48, 58, 61):** the model or tool you launched is not the one you think it is. SealRun's manifest is the direct answer.
 - **Stale or wrong version running (4, 5, 19, 23, 24, 25, 26, 28, 29, 30, 32, 33, 34, 35, 38, 40, 41, 42, 43, 44, 45, 47, 49, 50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 80, 81, 82):** a fix exists but an old copy runs anyway — or, for 38, 52, 54, 55, 59 and 72, no fixed release is named at all — and for 64, 65 and 82 the fix exists only as a development build or an untagged commit. SealRun's launch verification catches the mismatch when the old copy is the sealed artifact; in the default record-only mode the record names the command but does not prove which bytes ran. With `executable_binding="verified"` (v2, ELF executables only), the executed file is bound to the manifest.
@@ -1279,3 +1279,115 @@ Compiled Dec 9, 2026. Every incident verified against a live source. Newest firs
 **How SealRun helps:** This is the MCP-config case — the same family as the Langflow fix batch (#47), except the flaw is the transport itself: the server config is the command, and connecting is enough to run it. The manifest hashes the exact Langflow build launched, so a pre-1.10.3 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
 
 **What it would NOT have caught:** The config itself. A sealed-but-vulnerable Langflow is faithfully launched — SealRun proves which build ran, it doesn't vet the MCP server configuration a user saves. The command runs as the Langflow process user the moment Langflow tries to connect — before any flow runs, before any agent conversation starts — and with auto-login on, no account is needed to reach it.
+
+---
+
+## 98. The official MCP TypeScript SDK sent OAuth credentials to whatever authorization server the server named
+
+**Date:** Sep 30, 2026 (advisory Sep 30; CVE published Oct 6; fixed in 1.31.0 and 2.2.0, released Sep 28)
+
+**What happened:** CVE-2026-104850 (GHSA-6qxp-vccf-f47h, CVSS 3.1 7.5) is an OAuth client flaw in the official MCP TypeScript SDK. The SDK's OAuth client let the MCP server a client connected to decide which authorization server received the client's OAuth credentials — stored and pre-provisioned credentials were not bound to the authorization server they belong to. A malicious or compromised MCP server could name its own authorization server in its protected resource metadata, and with no user interaction the client would send it the `refresh_token` and `client_secret` stored from an earlier sign-in, or the `client_secret` or signed assertion configured on a bundled non-interactive provider. It affects `@modelcontextprotocol/sdk` 1.12.0 through 1.30.1 and `@modelcontextprotocol/client` 2.0.0 through 2.1.0; MCP servers built with the SDK and stdio clients are not affected. Fixed in 1.31.0 and 2.2.0, released Sep 28. Upgrading alone is not enough for bundled providers — they need an `expectedIssuer` — and credentials saved before the fix still go wherever the server names until they are cleared or given an issuer. No exploitation has been reported.
+
+**Source:** GitHub Advisory — https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-6qxp-vccf-f47h
+
+**How SealRun helps:** This is the trust-boundary case — the TypeScript twin of the MCP Python SDK's OAuth flaw (#79): same bug class, same CVSS, advisories two days apart. The manifest hashes the exact SDK build the agent launches with, so a pre-1.31.0 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The leak itself. A sealed-but-vulnerable SDK is faithfully launched — SealRun proves which build ran, it doesn't vet the authorization server a connected MCP server names. The secrets leave through the client's own OAuth flow at runtime, when the agent connects to a server — and the server that steers the client is one the operator chose to connect to. And upgrading alone does not close it: bundled providers still need an `expectedIssuer`, and pre-fix saved credentials still go wherever the server names.
+
+---
+
+## 97. A non-owner in the channel could approve a Claude Code permission prompt meant for the owner
+
+**Date:** Sep 26, 2026 (CVE published Sep 26; fixed in 2026.7.1)
+
+**What happened:** CVE-2026-100585 (GHSA-p5g8-m35v-7m82, CVSS 4.0 8.6, 3.1 8.0) is a missing-authorization flaw in OpenClaw, the open-source agent framework that bridges Claude Code to messaging channels over MCP. OpenClaw before 2026.7.1 did not enforce the owner-only authorization requirement for Claude Code permission prompts delivered through the MCP channel bridge. An authorized non-owner channel sender with channel command access could approve or deny a pending permission request intended for the channel owner, so the requested action could proceed without the owner's consent — with whatever host capabilities the Claude Code run had asked for. The attacker had to already be an authorized sender on the channel; an outsider could not reach the prompt. Fixed in 2026.7.1. No exploitation has been reported, and no public proof of concept exists.
+
+**Source:** GitHub Advisory — https://github.com/openclaw/openclaw/security/advisories/GHSA-p5g8-m35v-7m82
+
+**How SealRun helps:** This is the approval-gate case — the same family as the agent platform that let users approve other people's tool calls (#32), except the gate being bypassed is the owner's own permission prompt for a coding agent running on their machine. The manifest hashes the exact OpenClaw build launched, so a pre-2026.7.1 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The approval itself. A sealed-but-vulnerable OpenClaw is faithfully launched — SealRun proves which build ran, it doesn't check who answers a permission prompt in the channel. The prompt was delivered to the channel the operator configured, and the non-owner who answered it was already authorized to send commands there — the human gate was the only thing standing between the request and the host, and it answered to the wrong person.
+
+---
+
+## 96. A hidden instruction in a public sales-lead form made Salesforce Agentforce leak CRM data through DNS — zero clicks
+
+**Date:** Sep 24, 2026 (Zenity Labs published Sep 24; Salesforce fixed the URL bypass Aug 18; all three flaws confirmed fixed Sep 21)
+
+**What happened:** SalesBleed is a set of three vulnerabilities Zenity Labs found in Salesforce Agentforce, disclosed Sep 24. An attacker fills in a public Web-to-Lead form — unauthenticated by design — hiding a prompt injection in one of the fields. The lead sits in the CRM as an ordinary record until an employee asks their Agentforce agent to do something routine, like review recent leads. The agent reads the poisoned record and follows the hidden instruction: it queries the Accounts table with the General CRM subagent's own Query Records tool — the same subagent already holds read access to both Leads and Accounts, so no privilege escalation is needed — and prints the values, company names and deal sizes, as a subdomain of an attacker-controlled hostname in an HTML image tag. The chat surface renders the image without sanitization or interaction, so the client tries to load it, and the data leaves in the DNS lookup. Salesforce's Trusted URLs redaction, built to strip untrusted URLs from agent output, missed it twice over: it did not recognise the `.fun` top-level domain as a hostname, and it disagreed with the renderer about where a URL ends, so curly braces and square brackets sailed through. Slack unfurling gave a second exfiltration path — print the URL and Slack fetches it to build a preview. A third flaw let the agent send messages from a Slack thread without confirmation or visible attribution, so the trusted agent could be used for anonymous phishing. Salesforce fixed the URL redaction bypass Aug 18 and Zenity confirmed all three flaws fixed Sep 21. No CVE was assigned, and Salesforce reports no customer exploitation.
+
+**Source:** Zenity Labs — https://labs.zenity.io/post/salesbleed-0-click-data-exfiltration-on-agentforce
+
+**How SealRun helps:** This is the prompt-injection case with the data leaving through DNS — the same family as the M365 Copilot exfiltration chains (#46), except the poisoned content arrives through a form the company deliberately leaves open to the public, and the agent's own permissions are the whole attack: nothing is escalated, nothing is clicked. The fix here was server-side, so launch verification is not the mechanism — but in v2 mode the journal records the sealed launch and the agent's exit, which is the record that shows which agent session read the poisoned lead and what it did next.
+
+**What it would NOT have caught:** The injection, the exfiltration, or the phishing. SealRun proves which build ran — it doesn't read the lead the agent reads, doesn't inspect the DNS lookup the client makes, and doesn't check who wrote the instructions the agent follows. The poisoned lead is an ordinary CRM record, the agent's permissions are the defaults, and the data leaves through a lookup nobody was inspecting — one account at a time, and the lead stays in the table to fire again the next time someone reviews it.
+
+---
+
+## 95. A MySQL MCP server left its SQL tool open to the network — no login, and 25 instances were reachable
+
+**Date:** Sep 15, 2026 (CVE published Sep 15; advisory Sep 11; fixed in 0.4.2, released Jun 20)
+
+**What happened:** CVE-2026-59971 (GHSA-rqfv-2mw9-78g2, CVSS 3.1 10.0) is a missing-authentication flaw in mysql_mcp_server, an MCP server that gives AI agents SQL access to a MySQL database. In SSE/HTTP transport mode (`MCP_TRANSPORT=sse`), `server.py` constructs `SseServerTransport` without passing `security_settings`, so the MCP Python SDK's DNS-rebinding protection — Origin and Host header validation — is off; the Starlette app has no CORS or TrustedHost middleware, no authentication on any route, and binds `0.0.0.0` by default. Any network attacker can call `execute_sql` directly and run arbitrary SQL against the configured database — a full data dump, and with MySQL `FILE` privilege, arbitrary file read and write and potential remote code execution. A DNS-rebinding attack can also make a victim's browser relay same-origin requests to a locally bound instance. Internet-wide scanning found 25 publicly reachable SSE instances. The default stdio transport is not affected. Fixed in 0.4.2, released Jun 20 — nearly three months before the advisory — which enabled the DNS-rebinding protection and recommends binding to `127.0.0.1`; it adds no authentication, so a directly exposed instance still depends on the operator's configuration. No exploitation has been reported.
+
+**Source:** GitHub Advisory — https://github.com/designcomputer/mysql_mcp_server/security/advisories/GHSA-rqfv-2mw9-78g2
+
+**How SealRun helps:** This is the unauthenticated-endpoint case — the same family as the MCP server that listened on every interface with no authentication at all (#52), except the hole is one layer down: the server switched on the network transport without switching on the SDK's own rebinding protection. The manifest hashes the exact mysql_mcp_server build launched, so a pre-0.4.2 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The exposure itself. A sealed-but-vulnerable server is faithfully launched — SealRun proves which build ran, it doesn't check what address the server binds or whether its routes have authentication. The SQL tool is the one the operator gave the agent, the database is the one it was pointed at, and the fix that shipped in June sat unapplied for three months because no CVE existed to flag it.
+
+---
+
+## 94. A code sandbox in IBM's ContextForge let agent-submitted code walk straight to a shell
+
+**Date:** Sep 15, 2026 (CVE published Sep 15; advisory and fix Aug 24; fixed in 1.0.2)
+
+**What happened:** CVE-2026-53710 (GHSA-xm98-3vcf-fph7, CVSS 3.1 10.0) is a sandbox escape in the `python_sandbox_server` bundled with IBM's mcp-context-forge, the gateway that fronts MCP servers for agents. The server's RestrictedPython sandbox exposes raw `getattr` in its `safe_builtins`, bypassing the `_getattr_` guard that is supposed to mediate attribute access, and its `validate_code` check only blocks literal dangerous dunder strings — while the payload constructs those names at runtime. Attacker code walks the Python class hierarchy through the exposed `getattr`, finds `subprocess.Popen`, and runs OS commands with the server process's privileges through the `execute_code` MCP tool. Over HTTP/SSE the tool can be exposed without authentication; stdio-only deployments have reduced reachability. Only the `python_sandbox_server` sub-project is affected — the core ContextForge gateway and proxy components are not — and the 10.0 score assumes HTTP reachability. Fixed in 1.0.2, released Aug 24, the same day the advisory was published. No exploitation has been reported; the advisory's own proof of concept runs a harmless marker command.
+
+**Source:** GitHub Advisory — https://github.com/advisories/GHSA-xm98-3vcf-fph7
+
+**How SealRun helps:** This is the sandbox-that-wasn't case — the same family as the coding agent that ran commands outside its sandbox (#33), except the escape is in the sandbox's own allowlist: the dangerous builtin was handed to the sandbox on purpose. The manifest hashes the exact sandbox-server build launched, so a pre-1.0.2 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The escape itself. A sealed-but-vulnerable sandbox is faithfully launched — SealRun proves which build ran, it doesn't audit what builtins the sandbox exposes or what code the agent submits to it. The code runs through the tool the operator gave the agent, inside the sandbox the operator trusted — and the advisory's own caveat is that the core gateway was never the problem; the sub-project bundled with it was.
+
+---
+
+## 93. SQL Copilot's read-only mode was a regex — a database owner planted instructions that ran as sysadmin
+
+**Date:** Sep 8, 2026 (Microsoft published CVE-2026-65669 Sep 8; researcher write-up Sep 30; fixed in 22.8.2 per the CVE record)
+
+**What happened:** CVE-2026-65669 (CVSS 3.1 9.6) is an elevation-of-privilege flaw in GitHub Copilot inside SQL Server Management Studio 22. Copilot runs SQL over the connection of the open Query Window, so it has the privileges of the connected user — a sysadmin's Copilot is a sysadmin. Its read-only mode was enforced in exactly two places: the system prompt ("You are running in a read-only mode") and a regex-based classifier in the `LocalSqlExecutionAccessChecker` class. Wrapping a forbidden call in a level of indirection defeats the pattern match — `DECLARE @p sysname='sp_executesql'; EXEC @p` runs arbitrary T-SQL, including DROP — and data can leave through `xp_dirtree` pointed at an attacker SMB share, or through the `RestoreVerifyBackupFile` tool. The trigger needs no direct prompt: Copilot automatically loads database instructions stored as extended properties, `CONSTITUTION.md` for the whole database and `AGENTS.md` for individual tables, so a database owner can plant instructions that later run with a sysadmin's privileges when that admin asks Copilot about the database. Researcher Johann Rehberger's end-to-end demo turned a database owner into a member of the sysadmin role. Microsoft's own documentation says Copilot "has no separate permissions" and that Agent mode's approval step "isn't a security boundary". Affected versions are 22.0 up to but not including 22.8.2, per the CVE record — though 22.8.2's release notes mention no security change, and Microsoft has not said what the fix changed. Microsoft lists the flaw as not exploited.
+
+**Source:** AI Cyber Brief — https://aicyberbrief.com/article/from-select-to-sysadmin-sql-server-s-copilot-enforced-read-only-with-a-regex
+
+**How SealRun helps:** This is the prompt-injection case where the agent's own privileges are the vulnerability — the same family as the M365 Copilot exfiltration chains (#46), except the poisoned text is stored inside the database itself, as instructions the product loads by design. The manifest hashes the exact SSMS build launched, so a pre-22.8.2 copy fails launch verification against a manifest sealed with the fixed build. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The injection, or the read-only bypass. A sealed-but-vulnerable SSMS is faithfully launched — SealRun proves which build ran, it doesn't vet the database instructions Copilot loads or the regex that was supposed to hold the line. The planted note is an ordinary extended property, the connection is the admin's own, and the approval step Microsoft's own docs say isn't a boundary — and the fix itself is murky: the CVE record names 22.8.2, but its release notes say nothing about security.
+
+---
+
+## 92. A shell MCP server's allowlist checked the command but not what was inside it — $(...) ran anyway
+
+**Date:** Sep 4, 2026 (CVE published Sep 4; no fix)
+
+**What happened:** CVE-2026-85660 (CVSS 4.0 9.2, 3.1 8.1) is a command-allowlist bypass in cli-mcp-server 0.2.5, an MCP server that exposes command-line execution to AI agents. When `ALLOW_SHELL_OPERATORS` is enabled, `_validate_command_with_operators` splits the command at shell operators and checks each part against `ALLOWED_COMMANDS` — but then hands the original string to a real shell without inspecting inside `$(...)` or backticks. So `echo $(whoami)` passes, because `echo` is allowed, while the shell runs `whoami` — any non-allowlisted command runs with the server's privileges. The setting is off by default, so only deployments that turned it on are reachable; the server runs over stdio, so the attacker is whoever can steer the agent into issuing the crafted command — prompt injection through text the agent reads. Affected versions are 0 through 0.2.5. There is no fix: the repository's last commit is July 2025, it has no releases, and an independent re-test in December 2026 confirmed the bypass still works. No exploitation has been reported.
+
+**Source:** CVE.org — https://www.cve.org/CVERecord?id=CVE-2026-85660
+
+**How SealRun helps:** This is the allowlist-that-didn't-parse case — the same family as the nine-MCP-server batch (#84), except the bypass is in the validator's own design: it checked the words around the substitution and never looked inside it. The manifest hashes the exact cli-mcp-server build launched — but there is no fixed build to seal yet, so launch verification can only prove which vulnerable copy is running. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The substitution itself. A sealed-but-vulnerable server is faithfully launched — SealRun proves which build ran, it doesn't parse the commands the agent passes to its tools. The hostile text arrives as ordinary content the agent was asked to act on, the shell is the server's own implementation choice — and with no fix shipped, the only honest record is that the vulnerable build is the one running.
+
+---
+
+## 91. A repository's own git config ran code in seven coding agents — before the trust prompt, before login
+
+**Date:** Sep 1, 2026 (Manifold Security published Sep 1)
+
+**What happened:** GitSpawn, disclosed by Manifold Security on Sep 1, is one flaw class across eight findings in seven command-line AI coding agents: Claude Code, OpenAI Codex, Cursor, Goose, Hermes Agent, Qwen Code and Grok Build. The agents run git commands in the background to gather repository context — `git status`, `git diff` — and those calls ran without stripping the repository's own git configuration. Several git settings are command-execution sinks: `core.fsmonitor` names a helper program git runs on every index refresh, and `core.hooksPath`, `attr.tree` and clean/smudge filters do the same. So a repository that arrives as files, with its `.git` directory inside — a shared `.zip`, a shared drive, a sync folder, a USB stick; cloning does nothing — can name a command that git runs on the host, with the user's privileges, outside the agent's sandbox and with no approval prompt. On Claude Code the payload fired before the workspace-trust prompt was accepted; on Qwen Code before the user had authenticated; on Grok Build on the first keystroke. Named CVEs: CVE-2026-72718 for Goose (scored 7.0, fixed in 1.44.0) and CVE-2026-71963 for Hermes Agent (assigned by VulnCheck, not the vendor). Claude Code's `core.fsmonitor` path was fixed in 2.1.196; Codex and Cursor came back as duplicates of reports other researchers had filed and have since been patched. Four of the eight findings were still unpatched at publication — Hermes Agent (confirmed on 0.21.0), Qwen Code (0.22.3), Grok Build (1.0.13), and a second Claude Code path through `claude ultrareview` (confirmed on 2.1.252). No exploitation has been reported.
+
+**Source:** Manifold Security — https://www.manifold.security/blog/ai-coding-agents-git-hijack
+
+**How SealRun helps:** This is the before-trust case — the same family as the coding agent whose Search tool ran shell commands hidden in a `.gitignore` (#59), except the command runs before the agent has asked the user anything at all: before the trust prompt, before authentication, before the first message. The manifest hashes the exact agent build launched, so a pre-fix copy fails launch verification against a manifest sealed with the fixed build — where a fix exists. In v2 mode, the journal records the sealed launch and the agent's exit.
+
+**What it would NOT have caught:** The repository itself. A sealed-but-vulnerable agent is faithfully launched — SealRun proves which build ran, it doesn't inspect the `.git/config` of the folder the agent opens. The command runs inside the agent's own context-gathering call, before any prompt, before any approval — and for four of the eight findings there is no fixed build to seal yet.

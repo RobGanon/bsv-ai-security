@@ -60,8 +60,8 @@
   <g>
     <rect class="step" x="411" y="235" width="150" height="80" rx="10"/>
     <text class="step-title" x="486" y="261" text-anchor="middle"><tspan class="step-num">3 · </tspan>Approve</text>
-    <text class="step-sub" x="486" y="281" text-anchor="middle">Username + password</text>
-    <text class="step-sub" x="486" y="298" text-anchor="middle">+ 2FA</text>
+    <text class="step-sub" x="486" y="281" text-anchor="middle">Username +</text>
+    <text class="step-sub" x="486" y="298" text-anchor="middle">password + 2FA</text>
   </g>
 
   <!-- Step 4: Sign (Human lane) -->

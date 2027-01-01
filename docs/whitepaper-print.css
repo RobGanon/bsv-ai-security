@@ -184,3 +184,12 @@ img {
   max-width: none;
   margin-left: calc(50% - 350px);
 }
+
+/* Page margins: Bitcoin's paper runs about 1-inch margins top and bottom,
+   and the SealRun build's 1cm Chrome defaults left the text crowded
+   against the top and bottom edges on full pages. 2.5cm top and bottom
+   (left/right stay 1cm) gives the pages air and leaves a clear band at
+   the foot for the page number stamped on by number-pages.py. */
+@page {
+  margin: 2.5cm 1cm 2.5cm 1cm;
+}

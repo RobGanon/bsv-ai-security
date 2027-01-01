@@ -8,9 +8,8 @@ verifying the Round 2 report against the code caught a step-order bug in the
 tamper test. If a step below does not work as written, that is a bug in the
 guide, the product, or both — report it.
 
-**What this is:** research preview, not beta, not 1.0. The v2 launch flow has not
-had an independent review yet, and mainnet anchoring is gated. No beta/1.0 date
-is promised.
+**What this is:** research preview. The v2 launch flow has not
+had an independent review yet, and mainnet anchoring is gated.
 
 **What v2 adds over v1:** the launch is accepted only if the run is anchored —
 payload binding plus the anchor transaction's signature plus proof the anchor
@@ -69,20 +68,19 @@ python3 -m venv .venv
 .venv/bin/python -m sealrun.cli --version
 ```
 
-You should see `sealrun 0.8.0`. Run the commands below from this directory.
+You should see `sealrun 1.0.0`. Run the commands below from this directory.
 
 **Command names:** in every command below, `sealrun` means
 `.venv/bin/python -m sealrun.cli` run from the repo directory. The `sudo`
 steps take the same substitution — `sudo .venv/bin/python -m sealrun.cli
 launch ...`.
 
-**Alternative — the released package.** `sealrun 0.8.0` is on PyPI
-(verified 2026-12-27). If you are testing the release rather than the repo,
+**Alternative — the released package.** `sealrun 1.0.0` is on PyPI. If you are testing the release rather than the repo,
 install it and write `sealrun` wherever this guide writes
 `.venv/bin/python -m sealrun.cli`:
 
 ```bash
-pip install sealrun==0.8.0
+pip install sealrun==1.0.0
 sealrun --version
 ```
 

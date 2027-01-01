@@ -205,7 +205,7 @@
   .foot-links{display:flex; flex-direction:column; gap:7px; margin-left:auto}
   .foot-links a{font-size:14.5px; font-weight:500}
   @media (max-width:640px){ .foot-links{margin-left:0} }
-  /* How-it-works diagram (Seal → Launch → Verify → Anchor) */
+  /* How-it-works diagram (Seal → Launch → Record → Anchor) */
   .hw-diagram svg{display:block; width:100%; height:auto}
   .hw-diagram svg text{font-family:inherit}
   .hw-diagram svg.hw-diagram-mobile{display:none}
@@ -257,9 +257,11 @@
         <span class="pill"><span class="dot"></span>Testnet by default — mainnet gated</span>
       </div>
 
-      <h1>Know your AI ran <em>exactly what you approved</em> — and prove it later.</h1>
+      <h1>Your AI acts on your machine. SealRun is the receipt for what it did.</h1>
 
       <p class="lede">AI tools can now write code, move files, and run commands on your machine. That power needs a receipt. <strong>SealRun checks an AI session before it starts</strong> — if the plan doesn't match what you signed off on, it doesn't run — <strong>and seals a tamper-evident record of everything that happened</strong>, so anyone can check it afterwards.</p>
+
+      <p><strong>111 verified incidents, July 2025 to December 2026</strong> — every one a case where the operator could not prove what their AI did. <a href="could-have-helped.html">See the list →</a></p>
 
       <p>If you run an AI coding agent on your machine — Claude Code, Codex, OpenCode, Hermes — SealRun is the receipt for what it did.</p>
 
@@ -421,8 +423,8 @@
       </div>
       <div class="hw-diagram">
       <svg class="hw-diagram-desktop" viewBox="0 0 980 320" role="img"
-             aria-label="Four steps: Seal, Launch, Verify, Anchor. Seal: you describe what the session is allowed to be and SealRun seals it with a signed fingerprint. Launch: SealRun re-checks everything against the seal before anything runs, and refuses to start if anything changed. Verify: every step is written to a journal, each entry locked to the one before it. Anchor, optional: the fingerprint is pinned to the public BSV ledger so anyone can check it; a human approves it, not the AI.">
-          <title>How SealRun works: Seal, Launch, Verify, Anchor</title>
+             aria-label="Four steps: Seal, Launch, Record, Anchor. Seal: you describe what the session is allowed to be and SealRun seals it with a signed fingerprint. Launch: SealRun re-checks everything against the seal before anything runs, and refuses to start if anything changed. Record: every step is written to a journal, each entry locked to the one before it. Anchor, optional: the fingerprint is pinned to the public BSV ledger so anyone can check it; a human approves it, not the AI.">
+          <title>How SealRun works: Seal, Launch, Record, Anchor</title>
           <defs>
             <style>
               .hw-card { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
@@ -476,7 +478,7 @@
             </text>
           </g>
 
-          <!-- Step 3: Verify -->
+          <!-- Step 3: Record -->
           <g>
             <rect class="hw-card" x="500" y="20" width="225" height="270" rx="14"/>
             <circle class="hw-badge" cx="612.5" cy="70" r="26"/>
@@ -486,7 +488,7 @@
               <path d="M8.8 11.2l1.7 1.7 3-3.4"/>
             </g>
             <text class="hw-step" x="612.5" y="122" text-anchor="middle">STEP 3</text>
-            <text class="hw-name" x="612.5" y="150" text-anchor="middle">VERIFY</text>
+            <text class="hw-name" x="612.5" y="150" text-anchor="middle">RECORD</text>
             <line class="hw-rule" x1="584.5" y1="164" x2="640.5" y2="164"/>
             <text class="hw-body" x="612.5" y="188" text-anchor="middle">
               <tspan x="612.5" dy="0">Every step is written to a</tspan>
@@ -524,8 +526,8 @@
           <polyline class="hw-chev" points="-8,-13 8,0 -8,13" transform="translate(735,155)"/>
         </svg>
       <svg class="hw-diagram-mobile" viewBox="0 0 400 780" role="img"
-             aria-label="Four steps: Seal, Launch, Verify, Anchor. Seal: you describe what the session is allowed to be and SealRun seals it with a signed fingerprint. Launch: SealRun re-checks everything against the seal before anything runs, and refuses to start if anything changed. Verify: every step is written to a journal, each entry locked to the one before it. Anchor, optional: the fingerprint is pinned to the public BSV ledger so anyone can check it; a human approves it, not the AI.">
-          <title>How SealRun works: Seal, Launch, Verify, Anchor</title>
+             aria-label="Four steps: Seal, Launch, Record, Anchor. Seal: you describe what the session is allowed to be and SealRun seals it with a signed fingerprint. Launch: SealRun re-checks everything against the seal before anything runs, and refuses to start if anything changed. Record: every step is written to a journal, each entry locked to the one before it. Anchor, optional: the fingerprint is pinned to the public BSV ledger so anyone can check it; a human approves it, not the AI.">
+          <title>How SealRun works: Seal, Launch, Record, Anchor</title>
           <defs>
             <style>
               .hw-card { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
@@ -569,7 +571,7 @@
             </text>
           </g>
 
-          <!-- Step 3: Verify -->
+          <!-- Step 3: Record -->
           <g>
             <rect class="hw-card" x="10" y="400" width="380" height="170" rx="14"/>
             <circle class="hw-badge" cx="48" cy="440" r="24"/>
@@ -578,7 +580,7 @@
               <path d="M16 16l4.5 4.5"/>
               <path d="M8.8 11.2l1.7 1.7 3-3.4"/>
             </g>
-            <text class="hw-name" x="84" y="447">STEP 3 · VERIFY</text>
+            <text class="hw-name" x="84" y="447">STEP 3 · RECORD</text>
             <text class="hw-body" x="28" y="494">
               <tspan x="28" dy="0">Every step is written to a journal, each entry</tspan>
               <tspan x="28" dy="21">locked to the one before it. Change one line</tspan>
@@ -610,6 +612,11 @@
         </svg>
       </div>
       <p class="hw-benefit">You can prove <span>what your AI actually ran.</span></p>
+
+      <figure style="margin:28px auto 0; max-width:1024px">
+        <img src="images/sealrun-ceremony-swimlane.svg" alt="The signing ceremony: the AI prepares an unsigned anchor transaction, a human reviews and approves it with username, password and two-factor authentication, the signer signs with the key the AI cannot reach, and the transaction is broadcast and confirmed on the BSV chain" style="width:100%; height:auto; display:block" />
+        <figcaption style="text-align:center; color:var(--muted); font-size:14px; margin-top:8px">The signing ceremony — the human gate. One approval signs one transaction only.</figcaption>
+      </figure>
       <div class="hw-notes">
         <p><strong>One honest limit:</strong> without an anchor — or a checkpoint you trust — rolling the record back to an older, still-valid copy can’t be spotted on your own machine alone. Anchoring is what closes that gap.</p>
         <p>SealRun is a command-line tool for Linux. This diagram explains it — it isn’t a screenshot of an app, and there is no dashboard or graphical interface.</p>

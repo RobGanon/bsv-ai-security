@@ -1,16 +1,8 @@
-# BSV AI Security
+# SealRun
 
-**Prove what your AI actually ran.**
+**Your AI just did something on your machine. Prove what it was.**
 
-> Note: the package and CLI were formerly named `aiguard`; renamed to
-> `sealrun` on 2026-10-19 to avoid a collision with an unrelated product
-> of the same name. The on-chain `AIGUARD1` payload magic is retained
-> for anchor-chain continuity.
-
-AI systems run as black boxes: you cannot prove *which* model and
-configuration produced an output, or that the audit log describing it was
-not rewritten afterwards. When an auditor, a regulator, or a customer
-asks "show me exactly what ran," most teams have only their word.
+AI agents write code, move files, and run commands — and when something goes wrong, or an auditor asks "show me exactly what ran," most teams have only their word. SealRun is the receipt: it checks an AI session before it starts, and seals a tamper-evident record of everything that happened, so anyone can check it afterwards.
 
 This project gives you the evidence.
 
@@ -472,3 +464,8 @@ pipeline. Details: [`docs/pilot-brief.md`](docs/pilot-brief.md).
 ## License
 
 MIT
+
+> Note: the package and CLI were formerly named `aiguard`; renamed to
+> `sealrun` on 2026-10-19 to avoid a collision with an unrelated product
+> of the same name. The on-chain `AIGUARD1` payload magic is retained
+> for anchor-chain continuity.

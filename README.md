@@ -80,7 +80,7 @@ it did in text — not what it thought in vectors. Try it, then try breaking it:
    `less install.sh` — read it first — then `bash install.sh`
    It installs uv if you don't have it, installs SealRun, and starts
    `sealrun setup` for you.
-   Prefer to do it by hand? `uv tool install sealrun==0.8.0`
+   Prefer to do it by hand? `uv tool install sealrun==1.0.0`
    (puts `sealrun` in `~/.local/bin`, which is on PATH on most systems).
    Or clone the repo and `pip install -e .` for the latest main.
    No uv yet? Install it first: https://docs.astral.sh/uv/getting-started/installation/
@@ -106,11 +106,10 @@ the run, and edited history is detectable.
   evidence rather than a team's word.
 - Maintained by: Rob Ganon.
 - Wait if: you need an independently reviewed, beta-or-better tool today.
-  This is a research preview, not beta, not 1.0. The v2 launch flow hasn't
+  This is a research preview. The v2 launch flow hasn't
   had an independent review yet. Mainnet anchoring is not gated on that
   review — it is the maintainer's conscious call, testnet by default,
   mainnet only with explicit confirmation.
-- When: no beta/1.0 date is promised.
 - Where it runs / where evidence lives: Linux, on the machine running
   the AI, stdlib-only offline core; manifest and journal are files you
   hold locally; anchors (when used) are public on Teratestnet. A public

@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-This project is pre-1.0. A research preview is tagged
-`v0.8.0`. Security fixes land on `main`, and only the
+This project is a research preview. The current release is tagged
+`v1.0.0`. Security fixes land on `main`, and only the
 current `main` branch is supported. If you are testing the project,
 please test against the latest `main`.
 

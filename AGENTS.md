@@ -4,12 +4,12 @@ SealRun verifies an AI run before it starts and proves it afterwards: a signed m
 
 ## Status (read first)
 
-Research preview, not beta, not 1.0. The v2 launch flow hasn't had an independent review yet, and mainnet anchoring is gated. No beta/1.0 date is promised.
+Research preview. The v2 launch flow hasn't had an independent review yet, and mainnet anchoring is gated.
 
 ## Install
 
 ```bash
-pip install sealrun  # latest release 0.8.0 on PyPI; main may be ahead,
+pip install sealrun  # latest release 1.0.0 on PyPI; main may be ahead,
                      # so for current behavior install from source below
 ```
 

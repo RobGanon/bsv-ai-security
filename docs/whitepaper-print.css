@@ -1,16 +1,186 @@
 /* Print stylesheet for the SealRun whitepaper PDF (docs/sealrun-whitepaper.md).
  *
- * The two diagrams are the only images in the paper. Pandoc's default
- * template caps the body at 36em, so the diagrams render at the text
- * column's width with white space on both sides, and the text inside
- * them stays small no matter how big the fonts in the SVGs are.
+ * IMPORTANT: pandoc 3.11 DROPS its whole default stylesheet when --css is
+ * given, so this file must carry the defaults itself -- the block below is
+ * pandoc 3.11's default stylesheet, verbatim. Without it the prose goes
+ * full-width, the page count changes, and the diagrams blow past the page
+ * (that is what happened to the Jan 1 full-width build: 12 pages, both
+ * diagrams clipped on both sides). Do not trim the block below.
  *
- * Let the diagrams use the full printable width instead, while the
- * prose keeps the narrow column. 125% of the 36em column is about
- * 720px on a Letter page, which fits inside the printable width with
- * room to spare; the -12.5% left margin keeps the image centred. */
+ * The override at the end is the only SealRun addition: the two diagrams
+ * are the only images in the paper. They render at a fixed 700px, centred
+ * on the page -- about 20% wider than the 36em text column, using the
+ * side space, while the prose keeps the narrow column. 700px leaves
+ * ~20px of spare printable width on each side of a Letter page, so
+ * nothing is clipped. The calc() centres the image on its container
+ * (a <p> or a <figure> -- both are centred on the page, so the result
+ * is the same either way).
+ */
+html {
+color: #1a1a1a;
+background-color: #fdfdfd;
+}
+body {
+margin: 0 auto;
+max-width: 36em;
+padding-left: 50px;
+padding-right: 50px;
+padding-top: 50px;
+padding-bottom: 50px;
+hyphens: auto;
+overflow-wrap: break-word;
+text-rendering: optimizeLegibility;
+font-kerning: normal;
+}
+@media (max-width: 600px) {
+body {
+font-size: 0.9em;
+padding: 12px;
+}
+h1 {
+font-size: 1.8em;
+}
+}
+@media print {
+html {
+background-color: white;
+}
+body {
+background-color: transparent;
+color: black;
+}
+p, h2, h3 {
+orphans: 3;
+widows: 3;
+}
+h2, h3, h4 {
+page-break-after: avoid;
+}
+}
+p {
+margin: 1em 0;
+}
+a {
+color: #1a1a1a;
+}
+a:visited {
+color: #1a1a1a;
+}
 img {
-  width: 125%;
+max-width: 100%;
+}
+svg {
+height: auto;
+max-width: 100%;
+}
+h1, h2, h3, h4, h5, h6 {
+margin-top: 1.4em;
+}
+h5, h6 {
+font-size: 1em;
+font-style: italic;
+}
+h6 {
+font-weight: normal;
+}
+ol, ul {
+padding-left: 1.7em;
+margin-top: 1em;
+}
+li > ol, li > ul {
+margin-top: 0;
+}
+blockquote {
+margin: 1em 0 1em 1.7em;
+padding-left: 1em;
+border-left: 2px solid #e6e6e6;
+color: #606060;
+}
+code {
+white-space: pre-wrap;
+font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+font-size: 85%;
+margin: 0;
+hyphens: manual;
+}
+pre {
+margin: 1em 0;
+overflow: auto;
+}
+pre code {
+padding: 0;
+overflow: visible;
+overflow-wrap: normal;
+}
+.sourceCode {
+background-color: transparent;
+overflow: visible;
+}
+hr {
+border: none;
+border-top: 1px solid #1a1a1a;
+height: 1px;
+margin: 1em 0;
+}
+table {
+margin: 1em 0;
+border-collapse: collapse;
+width: 100%;
+overflow-x: auto;
+display: block;
+font-variant-numeric: lining-nums tabular-nums;
+}
+table caption {
+margin-bottom: 0.75em;
+}
+tbody {
+margin-top: 0.5em;
+border-top: 1px solid #1a1a1a;
+border-bottom: 1px solid #1a1a1a;
+}
+th {
+border-top: 1px solid #1a1a1a;
+padding: 0.25em 0.5em 0.25em 0.5em;
+}
+td {
+padding: 0.125em 0.5em 0.25em 0.5em;
+}
+header {
+margin-bottom: 4em;
+text-align: center;
+}
+#TOC li {
+list-style: none;
+}
+#TOC ul {
+padding-left: 1.3em;
+}
+#TOC > ul {
+padding-left: 0;
+}
+#TOC a:not(:hover) {
+text-decoration: none;
+}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+
+ul.task-list[class]{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+font-size: inherit;
+width: 0.8em;
+margin: 0 0.8em 0.2em -1.6em;
+vertical-align: middle;
+}
+
+/* SealRun diagram override (must come after the defaults above). */
+img {
+  width: 700px;
   max-width: none;
-  margin-left: -12.5%;
+  margin-left: calc(50% - 350px);
 }

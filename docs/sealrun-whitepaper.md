@@ -1,6 +1,6 @@
 # SealRun — Prove What Your AI Did
 
-**Whitepaper, version 1 — describing SealRun 0.8.0**
+**Whitepaper, version 1 — describing SealRun 1.0.0**
 
 **Author and maintainer:** Rob Ganon
 **Date:** January 2027
@@ -275,7 +275,7 @@ The definition of done was deliberately narrow: "finished" must not depend on wa
 
 On review: the original review gate (issue #4) was closed by the maintainer on December 6, 2026, and is no longer a blocker for beta, 1.0, or mainnet. A free or volunteer review, or a grant-funded audit, is welcome — but it is not a gate. What *is* still a gate is mainnet: anchoring on the BSV mainnet needs the maintainer's conscious decision, and the code refuses mainnet unconditionally in this build. Proving the ceremony on testnet does not by itself authorise mainnet spend.
 
-The release could honestly be called 1.0 now that the finish list is done. That is the maintainer's call, and this paper is versioned to 0.8.0 either way: the number on the cover is the number of the software it describes.
+The release is 1.0. The code is unchanged from 0.8.0 — only the number moved — so the December 31 verification stands, and the number on the cover is the number of the software it describes.
 
 ### 6.2 Next steps
 
@@ -304,6 +304,6 @@ The control layer — a way to stop an agent that has gone bad, not merely to pr
 - **User guide** (the worked example, the fail-closed experiments, the anchor ceremony): `docs/using-sealrun.md` in the repository
 - **The signing ceremony** (roles, custody, hard rules, threat model, and the October 19, 2026 proof run) is documented in the project's ceremony record.
 - **Anchoring protocol** (payload layout, verifier procedure, what anchoring does and does not prove): `docs/anchoring-protocol.md` in the repository
-- **Version of this paper:** v1, describing SealRun 0.8.0 (December 2026 – January 2027). Reviewed January 2027.
+- **Version of this paper:** v1, describing SealRun 1.0.0 (December 2026 – January 2027). Reviewed January 2027.
 
 *SealRun proves what launched and what it did — not whether the model behaved well, and not what it thought. That is the whole claim, and it is enough to start with.*

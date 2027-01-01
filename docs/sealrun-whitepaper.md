@@ -8,7 +8,7 @@
 **Project:** https://github.com/RobGanon/bsv-ai-security
 **Live summary:** https://robganon.github.io/bsv-ai-security/
 
-> This paper describes SealRun 0.8.0 as it exists today. The next layer — proving *who* ran an agent, not just *what* ran — is future work, described briefly in §6. A version 2 of this paper will follow when that layer lands.
+> This paper describes SealRun 1.0.0 as it exists today. The next layer — proving *who* ran an agent, not just *what* ran — is future work, described briefly in §6. A version 2 of this paper will follow when that layer lands.
 
 > "SealRun" is the project's public name. The command-line tool and package are lowercase `sealrun`.
 
@@ -89,7 +89,7 @@ The logbook does not guard the room. It guards the door: it checks what is about
 
 SealRun is for anyone who runs AI on a machine they control and gets asked — by an auditor, a regulator, a customer, or their own future self — "prove what ran." That includes AI and DevOps teams, solo developers, researchers, and hobbyists running a local model, and the auditors and customers on the other side who need checkable evidence rather than a team's word.
 
-It is not for closed cloud agents or vendor infrastructure you do not control, and verification on an already-compromised host proves nothing. It is a research preview, not beta and not 1.0 — see §6.
+It is not for closed cloud agents or vendor infrastructure you do not control, and verification on an already-compromised host proves nothing. It is a research preview, not beta — see §6.
 
 ### 2.3 Proving it later, without the private key
 
@@ -185,7 +185,7 @@ SealRun can be installed with one command — download `install.sh`, read it, ru
 
 The one-command install was proven on a fresh machine in December 2026, through a CI job that installs from main on a fresh runner and runs the setup.
 
-On **December 31, 2026**, the whole flow was re-verified end to end on release 0.8.0, run by the maintainer on his own machine: install clean (`sealrun --version` printed 0.8.0; a stale system copy of 0.6.0 did not shadow it), manifest and launch passed, the journal passed, the proof-it-later check passed with no private key, both fail-closed checks passed (tampered config refused, tampered journal refused), and the anchor ceremony ran end to end and broadcast — then **confirmed on Teratestnet in block #48026** (transaction `f1644bcbbf920e423887ec1433b6c807200ac429cdf0cc9d38257964c4f654b6`, fee 500 satoshis). That run completed the project's definition of done — and it is why this paper describes 0.8.0 as verified rather than promised.
+On **December 31, 2026**, the whole flow was re-verified end to end on release 0.8.0, run by the maintainer on his own machine: install clean (`sealrun --version` printed 0.8.0; a stale system copy of 0.6.0 did not shadow it), manifest and launch passed, the journal passed, the proof-it-later check passed with no private key, both fail-closed checks passed (tampered config refused, tampered journal refused), and the anchor ceremony ran end to end and broadcast — then **confirmed on Teratestnet in block #48026** (transaction `f1644bcbbf920e423887ec1433b6c807200ac429cdf0cc9d38257964c4f654b6`, fee 500 satoshis). That run completed the project's definition of done — and it is why this paper describes 1.0.0 as verified rather than promised.
 
 ---
 
@@ -267,9 +267,9 @@ A proof tool is only useful if its limits are as public as its claims.
 
 ## 6. Status, next steps, and future work
 
-### 6.1 Status — SealRun 0.8.0
+### 6.1 Status — SealRun 1.0.0
 
-Release **0.8.0 shipped on December 27, 2026**, and the project's definition of done was met on **December 31, 2026**: the release shipped; the documentation is clean; the BSV paths are handled as far as they can be (the testnet faucet works as the first-run path, and the mainnet funding path is documented); the one-command install is proven on a fresh machine through a CI smoke job; and the full walkthrough — install, manifest, launch, journal, proof-it-later, both fail-closed checks, and the anchor ceremony — was re-verified end to end on 0.8.0, with the anchor confirmed on Teratestnet in block #48026.
+Release **1.0.0** is the 0.8.0 code renumbered — **0.8.0 shipped on December 27, 2026**, and the project's definition of done was met on **December 31, 2026**: the release shipped; the documentation is clean; the BSV paths are handled as far as they can be (the testnet faucet works as the first-run path, and the mainnet funding path is documented); the one-command install is proven on a fresh machine through a CI smoke job; and the full walkthrough — install, manifest, launch, journal, proof-it-later, both fail-closed checks, and the anchor ceremony — was re-verified end to end on 0.8.0, with the anchor confirmed on Teratestnet in block #48026.
 
 The definition of done was deliberately narrow: "finished" must not depend on waiting for others. Three things were explicitly *not* gating, and remain open: submission to the Arch User Repository (the package builds cleanly, but AUR registration is closed and there is no timetable for reopening — **SealRun is not available in the AUR, and this paper does not claim otherwise**); BSV on-ramps for every user (the working paths exist, and the setup flow should carry the buyer to them — see §6.2); and an independent security review.
 

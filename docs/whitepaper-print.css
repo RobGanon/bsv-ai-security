@@ -1,0 +1,16 @@
+/* Print stylesheet for the SealRun whitepaper PDF (docs/sealrun-whitepaper.md).
+ *
+ * The two diagrams are the only images in the paper. Pandoc's default
+ * template caps the body at 36em, so the diagrams render at the text
+ * column's width with white space on both sides, and the text inside
+ * them stays small no matter how big the fonts in the SVGs are.
+ *
+ * Let the diagrams use the full printable width instead, while the
+ * prose keeps the narrow column. 125% of the 36em column is about
+ * 720px on a Letter page, which fits inside the printable width with
+ * room to spare; the -12.5% left margin keeps the image centred. */
+img {
+  width: 125%;
+  max-width: none;
+  margin-left: -12.5%;
+}

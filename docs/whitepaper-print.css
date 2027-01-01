@@ -193,3 +193,11 @@ img {
 @page {
   margin: 2.5cm 1cm 2.5cm 1cm;
 }
+
+/* Blockquotes: pandoc's default renders them in medium gray (#606060) --
+   the two notes at the top of page 1. Make them the same near-black as
+   the rest of the text. (The light left border stays; it is a rule,
+   not writing.) */
+blockquote {
+  color: #12161c;
+}

@@ -5,10 +5,10 @@
     <style>
       .hw-card { fill: #ffffff; stroke: #dde2dc; stroke-width: 1.5; }
       .hw-badge { fill: #0b6b5e; }
-      .hw-step { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; letter-spacing: 2px; fill: #66707e; font-weight: 700; }
+      .hw-step { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; letter-spacing: 2px; fill: #12161c; font-weight: 700; }
       .hw-name { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 24px; font-weight: 800; fill: #12161c; }
       .hw-rule { stroke: #0b6b5e; stroke-width: 2.5; }
-      .hw-body { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 16px; fill: #3d4754; }
+      .hw-body { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 16px; fill: #12161c; }
       .hw-chev { stroke: #0b6b5e; stroke-width: 3.5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
       .hw-icon { stroke: #ffffff; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
     </style>

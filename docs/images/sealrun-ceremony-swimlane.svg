@@ -4,25 +4,25 @@
   <defs>
     <style>
       .title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 25px; font-weight: 800; fill: #12161c; }
-      .subtitle { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 16px; fill: #66707e; }
-      .lane-label { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; letter-spacing: 2px; fill: #66707e; font-weight: 700; }
+      .subtitle { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 16px; fill: #12161c; }
+      .lane-label { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; letter-spacing: 2px; fill: #12161c; font-weight: 700; }
       .lane-ai { fill: #f7f7f7; stroke: #dde2dc; stroke-width: 1; }
       .lane-human { fill: #ffffff; stroke: #dde2dc; stroke-width: 1; }
       .lane-bsv { fill: #f7f7f7; stroke: #dde2dc; stroke-width: 1; }
       .step { fill: #ffffff; stroke: #dde2dc; stroke-width: 1.5; }
       .step-title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #12161c; }
       .step-num { fill: #0b6b5e; }
-      .step-sub { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 14px; fill: #3d4754; }
+      .step-sub { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 14px; fill: #12161c; }
       .arrow { stroke: #0b6b5e; stroke-width: 2; fill: none; }
       .key-box { fill: #ffffff; stroke: #0b6b5e; stroke-width: 2; stroke-dasharray: 6 4; }
       .key-title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-weight: 700; fill: #12161c; }
-      .key-sub { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; fill: #66707e; }
+      .key-sub { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; fill: #12161c; }
       .key-glyph { stroke: #0b6b5e; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
       .blocked { stroke: #0b6b5e; stroke-width: 2; stroke-dasharray: 4 3; }
       .blocked-x { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-weight: 700; fill: #0b6b5e; }
       .blocked-label { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0b6b5e; }
-      .note { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-style: italic; fill: #66707e; }
-      .footer { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; fill: #66707e; }
+      .note { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-style: italic; fill: #12161c; }
+      .footer { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; fill: #12161c; }
     </style>
     <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0L10 5L0 10z" fill="#0b6b5e"/>

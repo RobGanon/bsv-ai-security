@@ -3,6 +3,7 @@
 **Whitepaper, version 1 — describing SealRun 1.0.0**
 
 **Author and maintainer:** Rob Ganon
+**Contact:** robg@muse.ai
 **Date:** January 2027
 **Status:** Version 1. Reviewed January 2027.
 **Project:** https://github.com/RobGanon/bsv-ai-security

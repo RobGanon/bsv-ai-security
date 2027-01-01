@@ -170,6 +170,10 @@ New to the tool? [`docs/using-sealrun.md`](docs/using-sealrun.md)
 walks the full flow — manifest, sign, launch, journal, proof — with
 a worked example you can run in about ten minutes.
 
+Want the full argument in one document? Read the whitepaper:
+[`docs/sealrun-whitepaper.md`](docs/sealrun-whitepaper.md) — also as a
+[PDF](docs/sealrun-whitepaper.pdf) (14 pages).
+
 ## What it saves you in money
 
 No quantified case study exists yet — we will not invent savings

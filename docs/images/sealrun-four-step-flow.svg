@@ -1,14 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="980" height="320" viewBox="0 0 980 320" role="img"
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="380" viewBox="0 0 980 380" role="img"
      aria-label="Four steps: Seal, Launch, Record, Anchor. Seal: you describe what the session is allowed to be and SealRun seals it with a signed fingerprint. Launch: SealRun re-checks everything against the seal before anything runs, and refuses to start if anything changed. Record: every step is written to a journal, each entry locked to the one before it. Anchor, optional: the fingerprint is pinned to the public BSV ledger so anyone can check it; a human approves it, not the AI.">
   <title>How SealRun works: Seal, Launch, Record, Anchor</title>
   <defs>
     <style>
       .hw-card { fill: #ffffff; stroke: #dde2dc; stroke-width: 1.5; }
       .hw-badge { fill: #0b6b5e; }
-      .hw-step { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 11px; letter-spacing: 2px; fill: #66707e; font-weight: 700; }
-      .hw-name { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 21px; font-weight: 800; fill: #12161c; }
+      .hw-step { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; letter-spacing: 2px; fill: #66707e; font-weight: 700; }
+      .hw-name { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 24px; font-weight: 800; fill: #12161c; }
       .hw-rule { stroke: #0b6b5e; stroke-width: 2.5; }
-      .hw-body { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13.5px; fill: #3d4754; }
+      .hw-body { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 16px; fill: #3d4754; }
       .hw-chev { stroke: #0b6b5e; stroke-width: 3.5; fill: none; stroke-linecap: round; stroke-linejoin: round; }
       .hw-icon { stroke: #ffffff; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
     </style>
@@ -16,7 +16,7 @@
 
   <!-- Step 1: Seal -->
   <g>
-    <rect class="hw-card" x="10" y="20" width="225" height="270" rx="14"/>
+    <rect class="hw-card" x="10" y="20" width="225" height="330" rx="14"/>
     <circle class="hw-badge" cx="122.5" cy="70" r="26"/>
     <g class="hw-icon" transform="translate(110.5, 58)">
       <path d="M12 2l8 3v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V5z"/>
@@ -26,17 +26,18 @@
     <text class="hw-name" x="122.5" y="150" text-anchor="middle">SEAL</text>
     <line class="hw-rule" x1="94.5" y1="164" x2="150.5" y2="164"/>
     <text class="hw-body" x="122.5" y="188" text-anchor="middle">
-      <tspan x="122.5" dy="0">You describe what the session</tspan>
-      <tspan x="122.5" dy="17">is allowed to be — the program,</tspan>
-      <tspan x="122.5" dy="17">its files, and who approved</tspan>
-      <tspan x="122.5" dy="17">them — and SealRun seals it</tspan>
-      <tspan x="122.5" dy="17">with a signed fingerprint.</tspan>
+      <tspan x="122.5" dy="0">You describe what the</tspan>
+      <tspan x="122.5" dy="20">session is allowed to be</tspan>
+      <tspan x="122.5" dy="20">— the program, its files,</tspan>
+      <tspan x="122.5" dy="20">and who approved them —</tspan>
+      <tspan x="122.5" dy="20">and SealRun seals it with</tspan>
+      <tspan x="122.5" dy="20">a signed fingerprint.</tspan>
     </text>
   </g>
 
   <!-- Step 2: Launch -->
   <g>
-    <rect class="hw-card" x="255" y="20" width="225" height="270" rx="14"/>
+    <rect class="hw-card" x="255" y="20" width="225" height="330" rx="14"/>
     <circle class="hw-badge" cx="367.5" cy="70" r="26"/>
     <g class="hw-icon" transform="translate(355.5, 58)">
       <circle cx="12" cy="12" r="10"/>
@@ -46,17 +47,18 @@
     <text class="hw-name" x="367.5" y="150" text-anchor="middle">LAUNCH</text>
     <line class="hw-rule" x1="339.5" y1="164" x2="395.5" y2="164"/>
     <text class="hw-body" x="367.5" y="188" text-anchor="middle">
-      <tspan x="367.5" dy="0">SealRun re-checks everything</tspan>
-      <tspan x="367.5" dy="17">against the seal before</tspan>
-      <tspan x="367.5" dy="17">anything runs. Anything</tspan>
-      <tspan x="367.5" dy="17">changed, forged, or rolled</tspan>
-      <tspan x="367.5" dy="17">back — and it refuses to start.</tspan>
+      <tspan x="367.5" dy="0">SealRun re-checks</tspan>
+      <tspan x="367.5" dy="20">everything against the</tspan>
+      <tspan x="367.5" dy="20">seal before anything</tspan>
+      <tspan x="367.5" dy="20">runs. Anything changed,</tspan>
+      <tspan x="367.5" dy="20">forged, or rolled back —</tspan>
+      <tspan x="367.5" dy="20">and it refuses to start.</tspan>
     </text>
   </g>
 
   <!-- Step 3: Record -->
   <g>
-    <rect class="hw-card" x="500" y="20" width="225" height="270" rx="14"/>
+    <rect class="hw-card" x="500" y="20" width="225" height="330" rx="14"/>
     <circle class="hw-badge" cx="612.5" cy="70" r="26"/>
     <g class="hw-icon" transform="translate(600.5, 58)">
       <circle cx="11" cy="11" r="6.5"/>
@@ -67,17 +69,18 @@
     <text class="hw-name" x="612.5" y="150" text-anchor="middle">RECORD</text>
     <line class="hw-rule" x1="584.5" y1="164" x2="640.5" y2="164"/>
     <text class="hw-body" x="612.5" y="188" text-anchor="middle">
-      <tspan x="612.5" dy="0">Every step is written to a</tspan>
-      <tspan x="612.5" dy="17">journal, each entry locked to</tspan>
-      <tspan x="612.5" dy="17">the one before it. Change</tspan>
-      <tspan x="612.5" dy="17">one line and every lock after</tspan>
-      <tspan x="612.5" dy="17">it breaks.</tspan>
+      <tspan x="612.5" dy="0">Every step is written to</tspan>
+      <tspan x="612.5" dy="20">a journal, each entry</tspan>
+      <tspan x="612.5" dy="20">locked to the one before</tspan>
+      <tspan x="612.5" dy="20">it. Change one line and</tspan>
+      <tspan x="612.5" dy="20">every lock after it</tspan>
+      <tspan x="612.5" dy="20">breaks.</tspan>
     </text>
   </g>
 
   <!-- Step 4: Anchor -->
   <g>
-    <rect class="hw-card" x="745" y="20" width="225" height="270" rx="14"/>
+    <rect class="hw-card" x="745" y="20" width="225" height="330" rx="14"/>
     <circle class="hw-badge" cx="857.5" cy="70" r="26"/>
     <g class="hw-icon" transform="translate(845.5, 58)">
       <path d="M10 14a4.5 4.5 0 0 0 6.4 0l2.4-2.4a4.5 4.5 0 0 0-6.4-6.4l-1.2 1.2"/>
@@ -87,17 +90,18 @@
     <text class="hw-name" x="857.5" y="150" text-anchor="middle">ANCHOR</text>
     <line class="hw-rule" x1="829.5" y1="164" x2="885.5" y2="164"/>
     <text class="hw-body" x="857.5" y="188" text-anchor="middle">
-      <tspan x="857.5" dy="0">Optional: the fingerprint is</tspan>
-      <tspan x="857.5" dy="17">pinned to the public BSV</tspan>
-      <tspan x="857.5" dy="17">ledger, so anyone can check it</tspan>
-      <tspan x="857.5" dy="17">— not just take your word for</tspan>
-      <tspan x="857.5" dy="17">it. A human approves it,</tspan>
-      <tspan x="857.5" dy="17">not the AI.</tspan>
+      <tspan x="857.5" dy="0">Optional: the fingerprint</tspan>
+      <tspan x="857.5" dy="20">is pinned to the public</tspan>
+      <tspan x="857.5" dy="20">BSV ledger, so anyone</tspan>
+      <tspan x="857.5" dy="20">can check it — not just</tspan>
+      <tspan x="857.5" dy="20">take your word for it. A</tspan>
+      <tspan x="857.5" dy="20">human approves it,</tspan>
+      <tspan x="857.5" dy="20">not the AI.</tspan>
     </text>
   </g>
 
   <!-- Chevrons between cards -->
-  <polyline class="hw-chev" points="-8,-13 8,0 -8,13" transform="translate(245,155)"/>
-  <polyline class="hw-chev" points="-8,-13 8,0 -8,13" transform="translate(490,155)"/>
-  <polyline class="hw-chev" points="-8,-13 8,0 -8,13" transform="translate(735,155)"/>
+  <polyline class="hw-chev" points="-8,-13 8,0 -8,13" transform="translate(245,185)"/>
+  <polyline class="hw-chev" points="-8,-13 8,0 -8,13" transform="translate(490,185)"/>
+  <polyline class="hw-chev" points="-8,-13 8,0 -8,13" transform="translate(735,185)"/>
 </svg>

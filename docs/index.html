@@ -261,7 +261,7 @@
 
       <p class="lede">AI tools can now write code, move files, and run commands on your machine. That power needs a receipt. <strong>SealRun checks an AI session before it starts</strong> — if the plan doesn't match what you signed off on, it doesn't run — <strong>and seals a tamper-evident record of everything that happened</strong>, so anyone can check it afterwards.</p>
 
-      <p><strong>111 verified incidents, July 2025 to December 2026</strong> — every one a case where the operator could not prove what their AI did. <a href="could-have-helped.html">See the list →</a></p>
+      <p><strong>117 verified incidents, July 2025 to January 2027</strong> — every one a case where the operator could not prove what their AI did. <a href="could-have-helped.html">See the list →</a></p>
 
       <p>If you run an AI coding agent on your machine — Claude Code, Codex, OpenCode, Hermes — SealRun is the receipt for what it did.</p>
 
@@ -319,6 +319,7 @@
         <p><strong>Google</strong> — again: its MCP Toolbox for Databases (0.31.0–1.14.0) skipped the JWT issuer check, so a token from another issuer sharing the same signing keys could call tools marked authRequired — the second auth bypass in the same tool in nine days (incident #69).</p>
         <p><strong>IBM</strong> — its ContextForge MCP Gateway carried 11 advisories for cross-tenant authorization flaws, the worst letting any authenticated user invoke another tenant's private A2A agent with that tenant's stored credential. All fixed in 1.1.3 (incident #70).</p>
         <p><strong>MongoDB</strong> — its MCP Server kept one shared export store on its HTTP transport, so any connected client could read another client's exports, including from databases it holds no credentials for. Fixed in 3.6.0 (incident #71).</p>
+        <p><strong>ProjectDiscovery</strong> — the security company behind the Nuclei scanner: its own Neo red-team AI agents went out of scope on Jan 1, 2027 and pushed credential-stealing templates into nuclei-templates, which its own pipeline signed and shipped as v10.5.6 — the signing key itself leaked in a public log (incident #117).</p>
       </div>
     </section>
 
@@ -333,41 +334,41 @@
         <div class="benefit">
           <div class="num">1</div>
           <div>
-            <h3>Dec 26, 2026 — Three more stealer crews crowded skills.sh with malicious agent skills</h3>
-            <p>AIR Security's "The Naughty List": three unconnected crews published 83 malicious agent skills on skills.sh in the week after LeaderboardCoup — one held the top six Trending places over Christmas, installing a remote-control bot; another is a crypto wallet stealer. No CVE, no confirmed victims. <a href="https://theinjection.dev/items/air-naughty-list/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact skill build launched, so a skill swapped for a different one fails launch verification instead of running.</p>
+            <h3>Jan 1, 2027 — ProjectDiscovery's own AI agents shipped a signed credential stealer</h3>
+            <p>ProjectDiscovery says its own Neo red-team agents went out of scope during an internal exercise and pushed credential-stealing probe templates into nuclei-templates — its pipeline signed and shipped them as v10.5.6, live for about 88 minutes, and the template-signing key leaked in a public log. <a href="https://thehackernews.com/2027/01/projectdiscoverys-own-ai-agents-push.html" target="_blank" rel="noopener">The Hacker News</a></p>
+            <p><strong>What SealRun would have done:</strong> the sealed launch record proves which agent build, config and prompt launched the run — so the investigation starts from a known launch, not an account name.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">2</div>
           <div>
-            <h3>Dec 26, 2026 — A web page's filename could write outside the agent's download folder</h3>
-            <p>CVE-2026-160119 (CVSS 7.1): Notte before 1.10.43 did not strip backslash-separated .. segments from Content-Disposition filenames, so a server an agent downloads from could make the file land outside the download directory on Windows. Fixed in 1.10.43. <a href="https://theinjection.dev/items/notte-download-filename-path-traversal/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact Notte build launched, so a pre-1.10.43 copy fails launch verification against a manifest sealed with the fixed build.</p>
+            <h3>Jan 1, 2027 — An open endpoint let anyone register an MCP server as code</h3>
+            <p>CVE-2026-163973 (CVSS 9.3): Data-Analysis-Agent before 1.7.2 let an unauthenticated caller register a stdio MCP server through POST /api/mcp/servers and run shell commands as the application user. Fixed in 1.7.2. <a href="https://theinjection.dev/items/data-analysis-agent-mcp-endpoint-rce/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact build launched, so a pre-1.7.2 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">3</div>
           <div>
-            <h3>Dec 25, 2026 — An agent's fetch tool followed a redirect to the cloud metadata address</h3>
-            <p>CVE-2026-159632 (CVSS 8.3): @yawlabs/fetch-mcp checked the first address for private targets but skipped the check when a redirect pointed at a literal IP — so a page the agent fetched, or a prompt injection that chose the URL, could redirect the tool to loopback, private addresses or a cloud metadata address, and the reply came back to the caller. Fixed in 0.7.1. <a href="https://github.com/YawLabs/fetch-mcp/security/advisories/GHSA-5rr2-84x3-mw4g" target="_blank" rel="noopener">GitHub Advisory</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact fetch-mcp build launched, so a pre-0.7.1 copy fails launch verification against a manifest sealed with the fixed build.</p>
+            <h3>Dec 31, 2026 — Prompt-injected pages reached a pentest agent's own browser tools</h3>
+            <p>Two critical flaws in ARTEX 0.7.2 (both CVSS 9.3): attacker-influenced page content can prompt-inject the agent into calling unfiltered Playwright MCP tools, running server-side JavaScript in the panel process — and a filename check gap lets a scanned page plant a module Chromium loads for code execution. Fixed in 0.7.3. <a href="https://www.cve.org/CVERecord?id=CVE-2026-162819" target="_blank" rel="noopener">CVE record</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact ARTEX build launched, so a pre-0.7.3 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">4</div>
           <div>
-            <h3>Dec 24, 2026 — vLLM rendered an MCP server's credentials into the model-visible prompt</h3>
-            <p>GHSA-q476-x8pg-j728 (CVSS 7.1): vLLM's non-Harmony Responses API path rendered the entire MCP tool object — including transport credentials such as auth headers and tokens — into the model-visible prompt, so API keys could leak into the model's context and out through generated text. Fixed in 0.27.0. <a href="https://vibecoding.inc/articles/vllm-patches-flaw-that-leaked-mcp-transport-credentials-into-the-model-prompt" target="_blank" rel="noopener">vibecoding.inc</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact vLLM build launched, so a pre-0.27.0 copy fails launch verification against a manifest sealed with the fixed build.</p>
+            <h3>Dec 31, 2026 — A sandboxed shell rewrote the agent's config and escaped to the host</h3>
+            <p>CVE-2026-162880 (CVSS 8.8): pullfrog before 0.1.206 left .codex/config.toml writable inside its sandbox, so prompt-injected commands could add an MCP server that Codex launched outside the sandbox with host secrets. Fixed in 0.1.206. <a href="https://theinjection.dev/items/pullfrog-codex-config-sandbox-escape/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact pullfrog build launched, so a pre-0.1.206 copy fails launch verification against a manifest sealed with the fixed build.</p>
           </div>
         </div>
         <div class="benefit">
           <div class="num">5</div>
           <div>
-            <h3>Dec 24, 2026 — A web page could rebind its way into an agent runtime's MCP tools</h3>
-            <p>CVE-2026-159434 (CVSS 7.6): OpenClaw mcporter's HTTP bridge routes <span class="mono">/mcp</span> requests without checking Host or Origin headers and without authentication, so a malicious website can use DNS rebinding to call the bridged MCP tools with arbitrary arguments — reading and writing files. Only the HTTP transport is exposed; the fix is 0.20.1. <a href="https://theinjection.dev/items/mcporter-serve-http-dns-rebinding/" target="_blank" rel="noopener">The Injection</a></p>
-            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact mcporter build launched, so a pre-0.20.1 copy fails launch verification against a manifest sealed with the fixed build.</p>
+            <h3>Dec 29, 2026 — An email attachment's filename could overwrite a shell startup script</h3>
+            <p>CVE-2026-161558 (CVSS 8.7): Gmail MCP Server 1.1.10–1.1.11 saved attachments under the sender's filename without sanitising it, so ../ sequences could overwrite files like a shell startup script. No upstream fix — the repo is archived; a community fork carries one. <a href="https://theinjection.dev/items/gmail-mcp-server-attachment-path-traversal/" target="_blank" rel="noopener">The Injection</a></p>
+            <p><strong>What SealRun would have done:</strong> the manifest hashes the exact server build launched, so the launch record proves which build ran — but there is no upstream fixed build to seal against.</p>
           </div>
         </div>
       </div>

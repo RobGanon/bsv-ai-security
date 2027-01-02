@@ -1,28 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="470" viewBox="0 0 1024 470" role="img"
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="550" viewBox="0 0 1024 550" role="img"
      aria-label="The signing ceremony: the AI prepares an unsigned transaction, a human reviews and approves it with username, password and two-factor authentication, the signer signs with the key the AI cannot reach, the transaction is broadcast and confirmed on the BSV chain.">
   <title>The signing ceremony — the human gate</title>
   <defs>
     <style>
-      .title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 21px; font-weight: 800; fill: #12161c; }
-      .subtitle { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13.5px; fill: #66707e; }
-      .lane-label { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; letter-spacing: 2px; fill: #66707e; font-weight: 700; }
+      .title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 25px; font-weight: 800; fill: #12161c; }
+      .subtitle { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 16px; fill: #12161c; }
+      .lane-label { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; letter-spacing: 2px; fill: #12161c; font-weight: 700; }
       .lane-ai { fill: #f7f7f7; stroke: #dde2dc; stroke-width: 1; }
       .lane-human { fill: #ffffff; stroke: #dde2dc; stroke-width: 1; }
       .lane-bsv { fill: #f7f7f7; stroke: #dde2dc; stroke-width: 1; }
       .step { fill: #ffffff; stroke: #dde2dc; stroke-width: 1.5; }
-      .step-title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 14px; font-weight: 700; fill: #12161c; }
+      .step-title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 16px; font-weight: 700; fill: #12161c; }
       .step-num { fill: #0b6b5e; }
-      .step-sub { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 11.5px; fill: #3d4754; }
+      .step-sub { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 14px; fill: #12161c; }
       .arrow { stroke: #0b6b5e; stroke-width: 2; fill: none; }
       .key-box { fill: #ffffff; stroke: #0b6b5e; stroke-width: 2; stroke-dasharray: 6 4; }
-      .key-title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #12161c; }
-      .key-sub { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 11px; fill: #66707e; }
+      .key-title { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-weight: 700; fill: #12161c; }
+      .key-sub { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; fill: #12161c; }
       .key-glyph { stroke: #0b6b5e; stroke-width: 2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
       .blocked { stroke: #0b6b5e; stroke-width: 2; stroke-dasharray: 4 3; }
-      .blocked-x { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0b6b5e; }
-      .blocked-label { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 11.5px; font-weight: 700; fill: #0b6b5e; }
-      .note { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12.5px; font-style: italic; fill: #66707e; }
-      .footer { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 12.5px; fill: #66707e; }
+      .blocked-x { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-weight: 700; fill: #0b6b5e; }
+      .blocked-label { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 13px; font-weight: 700; fill: #0b6b5e; }
+      .note { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; font-style: italic; fill: #12161c; }
+      .footer { font-family: 'Helvetica Neue', Arial, sans-serif; font-size: 15px; fill: #12161c; }
     </style>
     <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0L10 5L0 10z" fill="#0b6b5e"/>
@@ -30,90 +30,90 @@
   </defs>
 
   <!-- Title -->
-  <text class="title" x="512" y="34" text-anchor="middle">The signing ceremony — the human gate</text>
-  <text class="subtitle" x="512" y="56" text-anchor="middle">The AI prepares the transaction. A human approves it. The key never leaves the human side.</text>
+  <text class="title" x="512" y="40" text-anchor="middle">The signing ceremony — the human gate</text>
+  <text class="subtitle" x="512" y="66" text-anchor="middle">The AI prepares the transaction. A human approves it. The key never leaves the human side.</text>
 
   <!-- Lanes -->
-  <rect class="lane-ai" x="0" y="70" width="1024" height="110"/>
-  <rect class="lane-human" x="0" y="190" width="1024" height="110"/>
-  <rect class="lane-bsv" x="0" y="310" width="1024" height="110"/>
-  <text class="lane-label" x="18" y="129">AI</text>
-  <text class="lane-label" x="18" y="249">HUMAN</text>
-  <text class="lane-label" x="18" y="369">BSV CHAIN</text>
+  <rect class="lane-ai" x="0" y="80" width="1024" height="130"/>
+  <rect class="lane-human" x="0" y="220" width="1024" height="130"/>
+  <rect class="lane-bsv" x="0" y="360" width="1024" height="130"/>
+  <text class="lane-label" x="18" y="145">AI</text>
+  <text class="lane-label" x="18" y="285">HUMAN</text>
+  <text class="lane-label" x="18" y="425">BSV CHAIN</text>
 
   <!-- Step 1: Prepare (AI lane) -->
   <g>
-    <rect class="step" x="112" y="92" width="140" height="66" rx="10"/>
-    <text class="step-title" x="182" y="118" text-anchor="middle"><tspan class="step-num">1 · </tspan>Prepare</text>
-    <text class="step-sub" x="182" y="137" text-anchor="middle">Unsigned transaction</text>
+    <rect class="step" x="107" y="95" width="150" height="80" rx="10"/>
+    <text class="step-title" x="182" y="121" text-anchor="middle"><tspan class="step-num">1 · </tspan>Prepare</text>
+    <text class="step-sub" x="182" y="140" text-anchor="middle">Unsigned transaction</text>
   </g>
 
   <!-- Step 2: Review (Human lane) -->
   <g>
-    <rect class="step" x="264" y="212" width="140" height="66" rx="10"/>
-    <text class="step-title" x="334" y="235" text-anchor="middle"><tspan class="step-num">2 · </tspan>Review</text>
-    <text class="step-sub" x="334" y="252" text-anchor="middle">Decoded</text>
-    <text class="step-sub" x="334" y="268" text-anchor="middle">transaction</text>
+    <rect class="step" x="259" y="235" width="150" height="80" rx="10"/>
+    <text class="step-title" x="334" y="261" text-anchor="middle"><tspan class="step-num">2 · </tspan>Review</text>
+    <text class="step-sub" x="334" y="281" text-anchor="middle">Decoded</text>
+    <text class="step-sub" x="334" y="298" text-anchor="middle">transaction</text>
   </g>
 
   <!-- Step 3: Approve (Human lane) -->
   <g>
-    <rect class="step" x="416" y="212" width="140" height="66" rx="10"/>
-    <text class="step-title" x="486" y="235" text-anchor="middle"><tspan class="step-num">3 · </tspan>Approve</text>
-    <text class="step-sub" x="486" y="252" text-anchor="middle">Username + password</text>
-    <text class="step-sub" x="486" y="268" text-anchor="middle">+ 2FA</text>
+    <rect class="step" x="411" y="235" width="150" height="80" rx="10"/>
+    <text class="step-title" x="486" y="261" text-anchor="middle"><tspan class="step-num">3 · </tspan>Approve</text>
+    <text class="step-sub" x="486" y="281" text-anchor="middle">Username +</text>
+    <text class="step-sub" x="486" y="298" text-anchor="middle">password + 2FA</text>
   </g>
 
   <!-- Step 4: Sign (Human lane) -->
   <g>
-    <rect class="step" x="568" y="212" width="140" height="66" rx="10"/>
-    <text class="step-title" x="638" y="238" text-anchor="middle"><tspan class="step-num">4 · </tspan>Sign</text>
-    <text class="step-sub" x="638" y="257" text-anchor="middle">Signer signs it</text>
+    <rect class="step" x="563" y="235" width="150" height="80" rx="10"/>
+    <text class="step-title" x="638" y="264" text-anchor="middle"><tspan class="step-num">4 · </tspan>Sign</text>
+    <text class="step-sub" x="638" y="283" text-anchor="middle">Signer signs it</text>
   </g>
 
   <!-- Step 5: Broadcast (AI lane) -->
   <g>
-    <rect class="step" x="720" y="92" width="140" height="66" rx="10"/>
-    <text class="step-title" x="790" y="118" text-anchor="middle"><tspan class="step-num">5 · </tspan>Broadcast</text>
-    <text class="step-sub" x="790" y="137" text-anchor="middle">Signed transaction</text>
+    <rect class="step" x="715" y="95" width="150" height="80" rx="10"/>
+    <text class="step-title" x="790" y="121" text-anchor="middle"><tspan class="step-num">5 · </tspan>Broadcast</text>
+    <text class="step-sub" x="790" y="140" text-anchor="middle">Signed transaction</text>
   </g>
 
   <!-- Step 6: Confirm (BSV lane) -->
   <g>
-    <rect class="step" x="720" y="332" width="140" height="66" rx="10"/>
-    <text class="step-title" x="790" y="358" text-anchor="middle"><tspan class="step-num">6 · </tspan>Confirm</text>
-    <text class="step-sub" x="790" y="377" text-anchor="middle">On chain</text>
+    <rect class="step" x="715" y="395" width="150" height="80" rx="10"/>
+    <text class="step-title" x="790" y="421" text-anchor="middle"><tspan class="step-num">6 · </tspan>Confirm</text>
+    <text class="step-sub" x="790" y="440" text-anchor="middle">On chain</text>
   </g>
 
   <!-- Anyone can check it (BSV lane, closing note) -->
-  <text class="note" x="942" y="369" text-anchor="middle">Anyone can check it</text>
+  <text class="note" x="942" y="425" text-anchor="middle">Anyone can check it</text>
 
   <!-- Signing key (Human lane, far right) -->
   <g>
-    <rect class="key-box" x="872" y="204" width="140" height="78" rx="10"/>
-    <g class="key-glyph" transform="translate(930, 214)">
+    <rect class="key-box" x="867" y="241" width="150" height="88" rx="10"/>
+    <g class="key-glyph" transform="translate(930, 251)">
       <circle cx="5" cy="5" r="5"/>
       <path d="M10 5 H22"/>
       <path d="M17 5 v4"/>
       <path d="M21 5 v3"/>
     </g>
-    <text class="key-title" x="942" y="250" text-anchor="middle">Signing key</text>
-    <text class="key-sub" x="942" y="267" text-anchor="middle">human side only</text>
+    <text class="key-title" x="942" y="287" text-anchor="middle">Signing key</text>
+    <text class="key-sub" x="942" y="304" text-anchor="middle">human side only</text>
   </g>
 
   <!-- Blocked path: AI lane down to the key -->
-  <line class="blocked" x1="942" y1="180" x2="942" y2="204"/>
-  <circle cx="942" cy="192" r="9" fill="#ffffff" stroke="#0b6b5e" stroke-width="2"/>
-  <text class="blocked-x" x="942" y="196" text-anchor="middle">×</text>
-  <text class="blocked-label" x="942" y="296" text-anchor="middle">AI cannot reach the key</text>
+  <line class="blocked" x1="942" y1="212" x2="942" y2="239"/>
+  <circle cx="942" cy="225" r="9" fill="#ffffff" stroke="#0b6b5e" stroke-width="2"/>
+  <text class="blocked-x" x="942" y="229" text-anchor="middle">×</text>
+  <text class="blocked-label" x="942" y="343" text-anchor="middle">AI cannot reach the key</text>
 
   <!-- Arrows between steps -->
-  <path class="arrow" marker-end="url(#arrowhead)" d="M252 125 H260 V245 H262"/>
-  <path class="arrow" marker-end="url(#arrowhead)" d="M404 245 H414"/>
-  <path class="arrow" marker-end="url(#arrowhead)" d="M556 245 H566"/>
-  <path class="arrow" marker-end="url(#arrowhead)" d="M708 245 H716 V125 H718"/>
-  <path class="arrow" marker-end="url(#arrowhead)" d="M790 158 V330"/>
+  <path class="arrow" marker-end="url(#arrowhead)" d="M257 135 H266 V275 H259"/>
+  <path class="arrow" marker-end="url(#arrowhead)" d="M409 275 H411"/>
+  <path class="arrow" marker-end="url(#arrowhead)" d="M561 275 H563"/>
+  <path class="arrow" marker-end="url(#arrowhead)" d="M713 275 H722 V135 H715"/>
+  <path class="arrow" marker-end="url(#arrowhead)" d="M790 175 V395"/>
 
   <!-- Footer -->
-  <text class="footer" x="512" y="452" text-anchor="middle">One approval signs one transaction only — there is no standing approval.</text>
+  <text class="footer" x="512" y="532" text-anchor="middle">One approval signs one transaction only — there is no standing approval.</text>
 </svg>

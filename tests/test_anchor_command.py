@@ -85,7 +85,7 @@ def _run_anchor(
             config = load_config(fixtures["config_path"])
             code = totp_code(
                 config["totp"]["secret"],
-                time.time() + 31 * ctx["signings"],
+                time.time() + 30 * ctx["signings"],
                 digits=config["totp"].get("digits", 6),
             )
             ctx["signings"] += 1

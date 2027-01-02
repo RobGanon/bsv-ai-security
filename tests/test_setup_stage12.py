@@ -126,7 +126,7 @@ def _run_stage12_setup(
             config = load_config(Path("keys/signer-config.json"))
             code = totp_code(
                 config["totp"]["secret"],
-                time.time() + 31 * ctx["signings"],
+                time.time() + 30 * ctx["signings"],
                 digits=config["totp"].get("digits", 6),
             )
             ctx["signings"] += 1
